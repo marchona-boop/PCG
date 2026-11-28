@@ -1,10 +1,11 @@
 // "Spy"
 //
-// A permanent work force card that you place on your OPPONENT's bench. As
-// long as it stays there, you can see your opponent's hand (shown face up above
-// their board). Like any card played on the opponent's side, it belongs to
-// them (its work force counts for them). If it is destroyed (e.g. its budget
-// drops to 0), you stop seeing their hand.
+// A permanent work force card. While it is on a player's bench, that player's
+// hand is visible to the OTHER player (shown face up above their board). It
+// does not matter who played it: put it on your opponent's bench to see their
+// hand -- or on your own bench and your opponent sees yours. If it is destroyed
+// (e.g. its budget drops to 0), the hand is hidden again. Like any card on a
+// bench, its work force counts for the owner of that bench.
 //
 // Card in cards_data.json, for example:
 //   { "id": "087", "name": "Industrial spy", "type": "workforce",
@@ -16,16 +17,11 @@ export default {
   id: "spy",
 
   describe() {
-    return "place it on your opponent's bench: while it stays there, you see their hand";
+    return "while it is on a bench, the owner of that bench plays with their hand visible to the other player";
   },
 
-  // Remember who planted the spy when it is put into play.
-  onPlay(api, { inst, player }) {
-    inst.data = { ...(inst.data || {}), spyFor: player.side };
-  },
-
-  // Does this card let `viewer` see the hand of the player it sits with?
-  revealsHandTo(api, { inst, viewer }) {
-    return !!inst.data && inst.data.spyFor === viewer.side;
+  // A spy on `owner`'s side shows owner's hand to the other player.
+  revealsHandTo() {
+    return true;
   }
 };
