@@ -1767,3 +1767,27 @@ body.playing header.has-orbit { padding: 16px 16px 14px; }
   .hand-row .deck-pile { width: auto; align-items: center; }
   .hand-row .deck-pile .deck-back { flex: 0 0 var(--w); }
 }
+
+
+/* Opponent's deck: as visible as yours, to the left of their board */
+.opp-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+}
+.opp-row .board { flex: 0 1 auto; }
+.deck-pile.opp {
+  --w: 96px;
+  position: static;
+  padding-top: 6px;
+}
+.deck-pile.opp .deck-count-big { font-size: 1.6rem; }
+.deck-pile.opp .deck-label { font-size: 0.7rem; white-space: normal; max-width: 110px; }
+@media (max-width: 640px) {
+  .opp-row { flex-direction: column; align-items: center; gap: 4px; }
+  .opp-row .deck-pile.opp { --w: 46px; width: auto; flex-direction: row; align-items: center; gap: 8px; padding-top: 0; margin: 0; }
+  .opp-row .deck-pile.opp .deck-back { flex: 0 0 var(--w); width: var(--w); }
+  .opp-row .deck-pile.opp .deck-count-big { font-size: 1rem; }
+  .opp-row .deck-pile.opp .deck-label { font-size: 0.75rem; max-width: none; }
+}

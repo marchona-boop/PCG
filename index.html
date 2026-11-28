@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Physics' Card Game — Card Collection</title>
 
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2026-11-28b">
 
 </head>
 <body>
@@ -154,9 +154,11 @@
 
     <section id="opponent-zone" class="player-zone opponent-zone" hidden aria-label="Opponent">
       <h3 class="zone-title opp-title"><span id="opp-title">Opponent</span> <small id="opp-summary"></small></h3>
-      <div id="opp-deck" class="deck-pile opp" aria-label="Opponent's deck"></div>
       <div id="opp-hand" class="opp-hand" hidden></div>
-      <div id="opp-board" class="board opp"></div>
+      <div class="opp-row">
+        <div id="opp-deck" class="deck-pile opp" aria-label="Opponent's deck"></div>
+        <div id="opp-board" class="board opp"></div>
+      </div>
       <div id="opp-wf-board" class="wf-board opp"></div>
     </section>
 
@@ -229,7 +231,7 @@
 
 <script type="module" src="script.js"></script>
 <script type="module" src="deck.js?v=2026-10-28"></script>
-<script type="module" src="game.js?v=2026-11-28"></script>
+<script type="module" src="game.js?v=2026-11-28b"></script>
 
 </body>
 </html>

@@ -55,7 +55,7 @@ import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-10-28";
 import { specialFor } from "./special_cards/index.js?v=2026-10-31";
 
-const GAME_VERSION = "2026-11-28";
+const GAME_VERSION = "2026-11-28b";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -1176,7 +1176,7 @@ const deckLogos = Object.entries(typeInfo)
   .filter(([key, info]) => key !== "item" && key !== "workforce" && info.logo)
   .map(([, info]) => info.logo);
 
-function renderDeckPile(el, st, { clickable = false } = {}) {
+function renderDeckPile(el, st, { clickable = false, owner = "" } = {}) {
   el.replaceChildren();
   el.hidden = !st;
   if (!st) return;
@@ -1203,7 +1203,7 @@ function renderDeckPile(el, st, { clickable = false } = {}) {
   back.append(ring, count);
   const label = document.createElement("span");
   label.className = "deck-label";
-  label.textContent = n ? `${n} card${n > 1 ? "s" : ""} to draw` : "deck empty";
+  label.textContent = (owner ? `${owner}: ` : "") + (n ? `${n} card${n > 1 ? "s" : ""} to draw` : "deck empty");
   el.append(back, label);
   el.title = n ? `${n} card(s) left to draw` : "No card left to draw";
   const canClick = clickable && canPass() && n > 0;
@@ -1214,7 +1214,7 @@ function renderDeckPile(el, st, { clickable = false } = {}) {
 
 function renderOpponent() {
   renderDeckPile($("my-deck"), game, { clickable: true });
-  renderDeckPile($("opp-deck"), match ? opp : null);
+  renderDeckPile($("opp-deck"), match ? opp : null, { owner: match ? opponentName() : "" });
   const exposed = !!(match && opp && handRevealed(game, opp));
   $("my-hand-exposed").hidden = !exposed;
   if (exposed) $("my-hand-exposed").textContent = `A spy on your bench: ${opponentName()} can see your hand.`;
