@@ -109,7 +109,7 @@
         Finally, physics cards can be played directly on the player's board (if the player possesses enough workforce) but also on top of another, already placed physics card. For one physics card to be allowed to be stacked on top of another, they must shard a common branch, represented by the logos on their left strip, and the top card must have a stricly lower degree stat, indicated on the top left corner. Piling cards on top of another triggers bonuses when certain cards share the same stack and enables to save space on the board for other physic cards. However, when a physics card is discarded, due to its robustness dropping to 0, all the cards that are stacked onto it are also destroyed. One shall therefore try to put their most robust cards at the bottom of a stack. Note also that once a card is played, it cannot be moved anymore, except if it is destroy. One should thus be careful when playing cards with a low degree or a weak robustness directly on the board.
       </p>
       <p class="play-intro">
-        A game unfolds as follows: each player starts with a hand of 5 cards. At each turn, a player can put a permanent workforce on the workforce bench and play another card (either a physics card or an itam & event card) or draw a card. The game goes on until a player starts their turn with no card left to draw: that round is the last one (both players get a last turn), then the player with the highest total reach score wins.
+        A game unfolds as follows: each player starts with a hand of 5 cards. At each turn, a player can put a permanent workforce on the workforce bench and play another card (either a physics card or an itam & event card) or draw a card. The game goes on until both players have played all their cards: once your deck is empty you can no longer pass, and you must play or discard a card each turn. When both players have no card left, the player with the highest total reach score wins.
       </p>
     </details>
 
@@ -154,6 +154,7 @@
 
     <section id="opponent-zone" class="player-zone opponent-zone" hidden aria-label="Opponent">
       <h3 class="zone-title opp-title"><span id="opp-title">Opponent</span> <small id="opp-summary"></small></h3>
+      <div id="opp-deck" class="deck-pile opp" aria-label="Opponent's deck"></div>
       <div id="opp-hand" class="opp-hand" hidden></div>
       <div id="opp-board" class="board opp"></div>
       <div id="opp-wf-board" class="wf-board opp"></div>
@@ -180,7 +181,11 @@
         </div>
       </div>
 
-      <div id="hand" class="hand" aria-label="Your hand"></div>
+      <p id="my-hand-exposed" class="hand-exposed" hidden></p>
+      <div class="hand-row">
+        <div id="my-deck" class="deck-pile" aria-label="Your deck"></div>
+        <div id="hand" class="hand" aria-label="Your hand"></div>
+      </div>
     </section>
   </section>
 </main>
@@ -224,7 +229,7 @@
 
 <script type="module" src="script.js"></script>
 <script type="module" src="deck.js?v=2026-10-28"></script>
-<script type="module" src="game.js?v=2026-10-31"></script>
+<script type="module" src="game.js?v=2026-11-28"></script>
 
 </body>
 </html>

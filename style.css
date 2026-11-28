@@ -1650,3 +1650,120 @@ body.playing header.has-orbit { padding: 16px 16px 14px; }
 .opp-hand .game-card .gc-foot { display: none; }
 .opp-hand .game-card .gc-head { font-size: 0.62rem; height: 18px; }
 #sel-play[hidden] { display: none; }
+
+
+/* ===================== Uncropped card pictures in the game =====================
+   Card pictures are shown whole: no rounded clipping and no background, so the
+   corners of the card art are never cut off. (The round item icons keep their
+   own shape.) */
+.game-card img,
+.opp-hand .game-card img,
+.skip-overlay img {
+  border-radius: 0;
+  background: transparent;
+}
+.board .stack > .game-card,
+.wf-board .game-card {
+  border-radius: 0;
+  overflow: visible;
+  background: none;
+}
+
+
+/* ===================== Face-down deck piles ===================== */
+.hand-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+}
+.hand-row .hand { flex: 0 1 auto; }
+.deck-pile {
+  --w: 96px;
+  flex: 0 0 auto;
+  width: var(--w);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+  user-select: none;
+}
+.deck-pile[hidden] { display: none; }
+.deck-back {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  border: 2px solid #72e0f5aa;
+  background:
+    radial-gradient(circle at 50% 50%, #1d3a5c 0%, #0c1626 70%),
+    #0c1626;
+  box-shadow: 0 6px 14px #000a;
+}
+/* A thick deck looks like a pile of cards */
+.deck-pile.thick .deck-back {
+  box-shadow: 3px 3px 0 -1px #0c1626, 3px 3px 0 0 #72e0f566,
+              6px 6px 0 -1px #0c1626, 6px 6px 0 0 #72e0f544, 0 8px 18px #000a;
+}
+.deck-ring { position: absolute; inset: 0; }
+.deck-ring img {
+  position: absolute;
+  width: 24%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  filter: drop-shadow(0 0 4px #72e0f577);
+}
+.deck-count-big {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: #eff8ff;
+  text-shadow: 0 0 10px #72e0f5;
+}
+.deck-label { font-size: 0.7rem; color: var(--muted); text-align: center; white-space: nowrap; }
+.deck-pile.deck-empty .deck-back { opacity: 0.35; border-style: dashed; }
+.deck-pile.clickable { cursor: pointer; }
+.deck-pile.clickable:hover .deck-back { filter: brightness(1.15); transform: translateY(-3px); transition: transform 150ms ease; }
+
+/* Opponent's deck: small, top-left corner of their area */
+.deck-pile.opp {
+  --w: 58px;
+  position: absolute;
+  top: 34px;
+  left: 12px;
+  z-index: 4;
+  padding-top: 0;
+}
+.deck-pile.opp .deck-count-big { font-size: 1.05rem; }
+.deck-pile.opp .deck-label { font-size: 0.6rem; }
+
+.hand-exposed {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  color: #ffb3c0;
+}
+.hand-exposed[hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .deck-pile { --w: 70px; }
+  .deck-pile.opp { position: static; flex-direction: row; --w: 40px; margin: 0 auto 6px; }
+  .deck-pile.opp .deck-label { font-size: 0.7rem; }
+  .hand-row { gap: 8px; }
+}
+@media (max-width: 640px) {
+  .hand-row { flex-direction: column; align-items: center; gap: 4px; }
+  .hand-row .deck-pile { --w: 46px; flex-direction: row; gap: 8px; padding-top: 0; }
+  .hand-row .deck-pile .deck-back { width: var(--w); }
+  .hand-row .deck-pile .deck-count-big { font-size: 1rem; }
+  .hand-row .deck-pile .deck-label { font-size: 0.75rem; }
+}
+@media (max-width: 640px) {
+  .hand-row .deck-pile { width: auto; align-items: center; }
+  .hand-row .deck-pile .deck-back { flex: 0 0 var(--w); }
+}

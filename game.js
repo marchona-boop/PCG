@@ -55,7 +55,7 @@ import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-10-28";
 import { specialFor } from "./special_cards/index.js?v=2026-10-31";
 
-const GAME_VERSION = "2026-10-31b";
+const GAME_VERSION = "2026-11-28";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -865,6 +865,10 @@ function placeWorkforce(side = "me") {
   message += cardPlayed(inst);
   message += resolveDestruction();
   if (plan.cost > 0) message += ` (${describePayment(plan)})`;
+  if (!game.deck.length && !game.hand.length) {   // nothing left to play this turn
+    endTurn(message);
+    return;
+  }
   render();
   setStatus(message + " Now play a card, pass or discard.");
   if (match) sendState(message);
@@ -880,10 +884,15 @@ function discardSelected() {
   endTurn(`Discarded ${inst.card.name}.`);
 }
 
+// Passing draws a card, so it is only possible while your deck has cards
+// (or to end your turn once you have no card at all). With an empty deck you
+// must play or discard a card every turn.
+const canPass = () => !!(game && !game.over && (!match || myTurn()) &&
+  (game.deck.length > 0 || game.hand.length === 0));
+
 function passTurn() {
-  if (!game || game.over || (!match && !game.deck.length)) return;
-  if (match && !myTurn()) return;
-  endTurn("You passed.");
+  if (!canPass()) return;
+  endTurn(game.deck.length ? "You passed." : "You ended your turn.");
 }
 
 function endTurn(message) {
@@ -916,9 +925,10 @@ function endTurn(message) {
     }
     render();
     if (myTurn()) {
-      setStatus(message + ` — bonus turn for you${isLastTurn() ? " (your last turn!)" : ""}.`);
+      setStatus(message + (opp.skip && !opp.skip.pending ? " — bonus turn for you" : ` — ${opponentName()} has no card left, your turn again`) +
+        (isLastTurn() ? " (your last card!)." : "."));
     } else {
-      setStatus(message + ` — ${opponentName()}'s ${isLastTurn() ? "last turn" : "turn"}.`);
+      setStatus(message + ` — ${opponentName()}'s turn${isLastTurn() ? " (their last card)" : ""}.`);
     }
     sendState(message);
     return;
@@ -971,16 +981,26 @@ function resolveDestruction() {
 // Two-player games: pass the turn to the other player. A round ends after the
 // second player. When a player starts a turn with an empty deck, the current
 // round becomes the last one. Returns true when the game is over.
+// Two-player games: pass the turn to the other player (a round ends after the
+// second player). A player who has played all their cards (empty deck and
+// hand) is skipped. The game is over when both have played all their cards.
+// Returns true when the game is over.
+const isOut = st => !st.deck.length && !st.hand.length;
+const playerOfTurn = () => (match.turn === match.me ? game : opp);
 function advanceTurn() {
+  if (isOut(game) && isOut(opp)) return true;
   if (match.turn === 1) match.round++;
   match.turn = 1 - match.turn;
-  if (match.lastRound && match.round > match.lastRound) return true;
-  const next = match.turn === match.me ? game : opp;
-  if (!match.lastRound && !next.deck.length) match.lastRound = match.round;
+  if (isOut(playerOfTurn())) {          // nothing left to play: turn skipped
+    if (match.turn === 1) match.round++;
+    match.turn = 1 - match.turn;
+  }
   return false;
 }
-const isLastTurn = () => !!(match && match.lastRound && match.round === match.lastRound);
-const roundsPlayed = () => (match ? (match.lastRound || match.round) : 0);
+// The player whose turn it is holds their very last card.
+const isLastTurn = () => !!(match && !match.over &&
+  !playerOfTurn().deck.length && playerOfTurn().hand.length <= 1);
+const roundsPlayed = () => (match ? match.round : 0);
 
 // End the game automatically when nothing more can happen.
 function checkStuck(lastMessage = "") {
@@ -1101,7 +1121,8 @@ function render() {
   const active = game && !game.over;
   const inMatch = match && !match.over;
   $("end-game").disabled = !active || !!match;
-  $("pass-turn").disabled = !active || (match ? !myTurn() : !game.deck.length);
+  $("pass-turn").disabled = !canPass();
+  $("pass-turn").textContent = game && !game.deck.length && !game.hand.length ? "End turn" : "Pass (draw)";
   $("new-game").disabled = !!inMatch;
   $("new-game").textContent = active && !match ? "Restart" : "New game";
   $("host-game").disabled = !!inMatch || netBusy;
@@ -1150,7 +1171,53 @@ function renderOpponentHand() {
   box.append(row);
 }
 
+// Face-down deck pile: the physics logos in a circle and the cards left to draw.
+const deckLogos = Object.entries(typeInfo)
+  .filter(([key, info]) => key !== "item" && key !== "workforce" && info.logo)
+  .map(([, info]) => info.logo);
+
+function renderDeckPile(el, st, { clickable = false } = {}) {
+  el.replaceChildren();
+  el.hidden = !st;
+  if (!st) return;
+  const n = st.deck.length;
+  el.classList.toggle("deck-empty", n === 0);
+  el.classList.toggle("thick", n > 5);
+  const back = document.createElement("div");
+  back.className = "deck-back";
+  const ring = document.createElement("div");
+  ring.className = "deck-ring";
+  deckLogos.forEach((src, i) => {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    const a = 2 * Math.PI * i / deckLogos.length - Math.PI / 2;
+    img.style.left = `${50 + 36 * Math.cos(a)}%`;
+    img.style.top = `${50 + 36 * Math.sin(a)}%`;
+    ring.append(img);
+  });
+  const count = document.createElement("strong");
+  count.className = "deck-count-big";
+  count.textContent = String(n);
+  back.append(ring, count);
+  const label = document.createElement("span");
+  label.className = "deck-label";
+  label.textContent = n ? `${n} card${n > 1 ? "s" : ""} to draw` : "deck empty";
+  el.append(back, label);
+  el.title = n ? `${n} card(s) left to draw` : "No card left to draw";
+  const canClick = clickable && canPass() && n > 0;
+  el.classList.toggle("clickable", canClick);
+  el.onclick = canClick ? passTurn : null;
+  if (canClick) el.title += " — click to draw (pass your turn)";
+}
+
 function renderOpponent() {
+  renderDeckPile($("my-deck"), game, { clickable: true });
+  renderDeckPile($("opp-deck"), match ? opp : null);
+  const exposed = !!(match && opp && handRevealed(game, opp));
+  $("my-hand-exposed").hidden = !exposed;
+  if (exposed) $("my-hand-exposed").textContent = `A spy on your bench: ${opponentName()} can see your hand.`;
   renderOpponentHand();
   renderSkip($("my-zone"), match ? game : null);
   renderSkip($("opponent-zone"), match ? opp : null);
@@ -1176,7 +1243,7 @@ function renderOpponent() {
     (oppHIndex() === null ? "" : `h± ${oppHIndex()} · `) +
     `score ${formatStat(totalScore(opp))} · work force ${formatStat(boardWfTotal(opp))}` +
     ` · ${opp.hand.length} card(s) in hand · deck ${opp.deck.length}`;
-  $("hud-round").textContent = match.lastRound ? `${Math.min(match.round, match.lastRound)} · last` : `${match.round}`;
+  $("hud-round").textContent = `${match.round}`;
   const oh = oppHIndex();
   $("hud-opp-h").textContent = oh === null ? "?" : String(oh);
   $("hud-opp").textContent = formatStat(totalScore(opp));
@@ -1185,8 +1252,9 @@ function renderOpponent() {
   $("turn-banner").textContent = match.over
     ? matchResultText()
     : myTurn()
-      ? (isLastTurn() ? "Your LAST turn!" : opp.skip && !opp.skip.pending ? "Your bonus turn" : "Your turn")
-      : `${opponentName()}'s ${isLastTurn() ? "last turn" : "turn"} — waiting…`;
+      ? (isLastTurn() ? "Your LAST card!" : opp.skip && !opp.skip.pending ? "Your bonus turn"
+        : !game.deck.length ? "Your turn — deck empty: play or discard a card" : "Your turn")
+      : `${opponentName()}'s turn${isLastTurn() ? " (last card)" : ""} — waiting…`;
   $("turn-banner").classList.toggle("last", !match.over && isLastTurn());
 }
 
@@ -1782,7 +1850,8 @@ function receiveState(msg) {
   if (match.over) {
     setStatus(`${what} ${match.resigned != null ? "" : roundsPlayed() + " rounds played — "}${matchResultText()}${h}`.trim());
   } else if (myTurn() && !wasMyTurn) {
-    setStatus(`${what} — ${isLastTurn() ? "your LAST turn" : "your turn"} (round ${match.round}).`.replace(/^ — /, ""));
+    setStatus(`${what} — ${isLastTurn() ? "your LAST card" : "your turn"} (round ${match.round})` +
+      (!game.deck.length && game.hand.length > 1 ? " — your deck is empty: play or discard a card." : ".").replace(/^ — /, ""));
   } else if (what) {
     setStatus(what);
   }
@@ -1819,7 +1888,7 @@ function onNetMessage(msg) {
       $("versus-panel").open = false;
       showView("play-view");
       render();
-      setStatus("Game on! The game ends after the round in which a player runs out of cards to draw — you start.");
+      setStatus("Game on! The game ends when both players have played all their cards — you start.");
       sendState("");
     } else if (msg.t === "state") {
       if (!match) { setNet("Connected."); $("versus-panel").open = false; }
