@@ -43,12 +43,14 @@ import publishOrPerish from "./publish-or-perish.js";
 import skipTurn from "./skip-turn.js";
 import draw3cards from "./draw3cards.js";
 import spy from "./spy.js";
+import facility from "./facility.js";
 
 const ALL = [
   publishOrPerish,
   skipTurn,
   draw3cards,
   spy,
+  facility,
 ];
 
 const byId = new Map(ALL.map(s => [norm(s.id), s]));
