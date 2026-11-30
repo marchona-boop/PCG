@@ -103,20 +103,30 @@ function saveCollection() {
   }
 }
 
+// Lottery weight of each rarity. A card can still override it with its own
+// "weight" field in cards_data.json (e.g. "weight": 0 to keep it out of boosters).
+const RARITY_WEIGHTS = { common: 20, rare: 10, legendary: 1 };
+
+function weightOf(card) {
+  if (card.weight !== undefined && card.weight !== null && String(card.weight).trim() !== "") {
+    const w = Number(card.weight);
+    return Number.isFinite(w) && w > 0 ? w : 0;
+  }
+  return RARITY_WEIGHTS[String(card.rarity ?? "").trim().toLowerCase()] ?? 0;
+}
+
 // Weighted random selection. Each draw is independent,
 // so duplicate cards can appear in the same pack.
 function pickCard() {
-  const eligible = cards.filter(c =>
-    Number.isFinite(c.weight) && c.weight > 0
-  );
+  const eligible = cards.filter(c => weightOf(c) > 0);
 
-  const total = eligible.reduce((sum, c) => sum + c.weight, 0);
+  const total = eligible.reduce((sum, c) => sum + weightOf(c), 0);
   if (!total) throw new Error("No cards have a positive weight.");
 
   let roll = Math.random() * total;
 
   for (const card of eligible) {
-    roll -= card.weight;
+    roll -= weightOf(card);
     if (roll < 0) return card;
   }
   return eligible[eligible.length - 1];

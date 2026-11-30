@@ -2,8 +2,11 @@
 //
 // Rules
 // - A deck is shuffled from the cards you own (each owned copy counts).
-// - You start with HAND_SIZE cards. Each turn you play one card (or discard,
-//   or pass), then draw one card.
+// - You start with HAND_SIZE cards. Each turn you make up to PLAYS_PER_TURN
+//   plays (play a card or an item, place work force on the bench, build a
+//   facility, discard), then draw one card. You can end your turn earlier, or
+//   pass without playing. "Play alone" special cards (e.g. Draw 3 cards) don't
+//   count as a play.
 // - Every card has a "cost". To play it you need that much work force:
 //     * permanent work force cards sit on the work force board and give their
 //       full value again every turn (unspent work force does not carry over);
@@ -11,15 +14,16 @@
 //       they are used to pay.
 //   Payment is automatic: the board pays first, then the cheapest combination
 //   of single-use cards in your hand covers the rest (any excess is lost).
-// - Once per turn you may also place a permanent work force card on the work
-//   force board. This is free in terms of turns (it doesn't end your turn),
-//   but you must still pay its cost, if it has one.
+// - Placing a permanent work force card on the work force board is one of the
+//   plays of the turn (and its cost, if any, must be paid).
+// - Facilities ("special": "facility") are work force cards that create a new
+//   board slot: see the Facilities section below.
 // - A card can go on an empty board slot, or on top of a stack whose top card
 //   SHARES A TYPE OR SUBTYPE with it and has a STRICTLY HIGHER degree.
 //   Subtypes are listed as "subtypes": ["a", "b"] in cards_data.json.
 // - Item cards ("type": "item") change the robustness of a card on the board
 //   by their "improve robustness" value (positive or negative). Using one is
-//   your play for the turn, and it is paid like any other card.
+//   one of your plays for the turn, and it is paid like any other card.
 //     * permanent items attach to the targeted card (any card in a stack) and
 //       modify its robustness for as long as that card stays on the board;
 //     * single-use items can only be used on a card they would destroy.
@@ -51,11 +55,11 @@
 //   Connection: PeerJS (browser to browser; peerjs.min.js must sit next to
 //   index.html). Add ?local=1 to the address to test with two tabs instead.
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js";
-import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-10-28";
-import { specialFor } from "./special_cards/index.js?v=2026-10-31";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-11-30b";
+import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-11-30b";
+import { specialFor } from "./special_cards/index.js?v=2026-11-30b";
 
-const GAME_VERSION = "2026-11-28b";
+const GAME_VERSION = "2026-11-30b";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -67,7 +71,7 @@ const ROBUSTNESS_FIELD = "robustness";
 const IMPROVE_FIELD = "improve robustness";
 const BUDGET_FIELD = "budget";
 const IMPROVE_BUDGET_FIELD = "improve budget";
-const WF_PLACEMENTS_PER_TURN = 1; // permanent work force cards placeable per turn
+const PLAYS_PER_TURN = 2;     // plays per turn (a card, an item, work force on the bench, a discard)
 const BEST_KEY = "my-gacha-best-score-v1";
 const STACK_BONUS = 10;       // a stack of n cards gets +STACK_BONUS*(n-1) reach
 const PEER_PREFIX = "physics-card-game-";  // PeerJS ids are this + the room code
@@ -108,7 +112,12 @@ const isPermanent = card => {
   return p === true || p === 1 ||
     ["true", "yes", "1"].includes(String(p ?? "").trim().toLowerCase());
 };
-const isPermanentWf = card => isWorkforce(card) && isPermanent(card);
+// A facility ("special": "facility") is a work force card played on the main
+// board: it starts a new stack, and its work force can only pay for the
+// physics cards stacked on it (see the Facilities section below).
+const isFacility = card => isWorkforce(card) &&
+  String(card.special || "").toLowerCase().replace(/[\s_-]+/g, "") === "facility";
+const isPermanentWf = card => isWorkforce(card) && isPermanent(card) && !isFacility(card);
 // A regular card with "workforce" among its subtypes: it can go either on the
 // main board (as a normal card) or on the work force bench (as permanent work force).
 const isHybridWf = card => isPlayCard(card) && typesOf(card).has(normType(WORKFORCE_TYPE));
@@ -119,7 +128,7 @@ const isBenchItem = card =>
   isItem(card) && isPermanent(card) && typesOf(card).has(normType(WORKFORCE_TYPE));
 const canJoinBench = card => isPermanentWf(card) || isHybridWf(card) || isBenchItem(card);
 const onBench = inst => states().some(st => st.wfBoard.includes(inst));
-const isSingleUseWf = card => isWorkforce(card) && !isPermanent(card);
+const isSingleUseWf = card => isWorkforce(card) && !isPermanent(card) && !isFacility(card);
 const isItem = card => normType(card.type) === normType(ITEM_TYPE);
 const isPlayCard = card => !isWorkforce(card) && !isItem(card);
 const improveOf = card => {
@@ -371,7 +380,7 @@ function newGame() {
     stacks: Array(BOARD_SLOTS).fill(null),
     wfBoard: [],        // permanent work force cards in play
     wfSpent: 0,         // board work force spent this turn
-    wfPlaced: 0,        // permanent work force cards placed this turn
+    plays: 0,           // plays made this turn (PLAYS_PER_TURN per turn)
     turn: 1,
     discarded: 0,
     consumed: 0,
@@ -382,8 +391,8 @@ function newGame() {
   };
   selected = null;
   render();
-  setStatus((chosen.custom ? "" : "Your deck isn't complete (Deck tab): playing with a random deck from your collection. ") +
-    "Place work force, then pick a card to play.");
+  setStatus((chosen.custom ? "" : "Your deck isn't ready (Deck tab): playing with a random deck from your collection. ") +
+    `You have ${PLAYS_PER_TURN} plays per turn: pick a card to play.`);
   checkStuck();
 }
 
@@ -395,10 +404,13 @@ const handWfTotal = () => handWfInsts().reduce((s, inst) => s + workforceOf(inst
 
 // Work out how to pay `cost`. Returns null if it can't be paid, otherwise
 // { cost, fromBoard, consume: [hand instances], fromHand, wasted }.
-function paymentPlan(cost) {
-  const fromBoard = Math.min(cost, boardWfAvailable());
-  const need = cost - fromBoard;
-  if (need <= 0) return { cost, fromBoard, consume: [], fromHand: 0, wasted: 0 };
+// `facility`: the facility at the bottom of the stack the card goes on (its
+// work force pays first), or null.
+function paymentPlan(cost, facility = null) {
+  const fromFacility = Math.min(cost, facilityWfLeft(facility));
+  const fromBoard = Math.min(cost - fromFacility, boardWfAvailable());
+  const need = cost - fromFacility - fromBoard;
+  if (need <= 0) return { cost, facility, fromFacility, fromBoard, consume: [], fromHand: 0, wasted: 0 };
 
   const temps = handWfInsts().filter(inst => workforceOf(inst.card) > 0);
   let bestSet = null, bestSum = Infinity;
@@ -430,10 +442,11 @@ function paymentPlan(cost) {
   }
 
   if (!bestSet) return null;
-  return { cost, fromBoard, consume: bestSet, fromHand: bestSum, wasted: bestSum - need };
+  return { cost, facility, fromFacility, fromBoard, consume: bestSet, fromHand: bestSum, wasted: bestSum - need };
 }
 
 function applyPayment(plan) {
+  if (plan.fromFacility) plan.facility.spent = (plan.facility.spent || 0) + plan.fromFacility;
   game.wfSpent += plan.fromBoard;
   const ids = new Set(plan.consume.map(inst => inst.uid));
   game.hand = game.hand.filter(inst => !ids.has(inst.uid));
@@ -443,6 +456,7 @@ function applyPayment(plan) {
 function describePayment(plan) {
   if (!plan || plan.cost === 0) return "free";
   const parts = [];
+  if (plan.fromFacility) parts.push(`${formatStat(plan.fromFacility)} from ${plan.facility.card.name}`);
   if (plan.fromBoard) parts.push(`${formatStat(plan.fromBoard)} from the work force board`);
   if (plan.consume.length) {
     parts.push(
@@ -456,8 +470,46 @@ function describePayment(plan) {
   return text;
 }
 
-function shortfall(card) {
-  return costOf(card) - boardWfAvailable() - handWfTotal();
+function shortfall(card, facility = null) {
+  return costOf(card) - facilityWfLeft(facility) - boardWfAvailable() - handWfTotal();
+}
+
+// ---- Facilities -----------------------------------------------------------------
+// A facility creates a new slot on a board (after the standard ones) and
+// stays at the bottom of that stack. Any physics card can go on it; the next ones follow the usual
+// stacking rule. Its work force (refreshed every turn) only pays for cards
+// stacked on it by its owner. It adds no reach and doesn't count in the stack
+// bonus. Budget items can target it; when its budget drops to 0 it is
+// destroyed, but the cards on it stay: the stack is then frozen (no new card).
+const facilityOf = stack => (stack && stack[0] && isFacility(stack[0].card) ? stack[0] : null);
+const isFrozen = stack => !!(facilityOf(stack) && facilityOf(stack).ruined);
+const physicsOf = stack => (stack || []).filter(inst => !isFacility(inst.card));
+function facilityWfLeft(fac) {
+  if (!fac || fac.ruined || !game || !game.stacks.some(s => s && s[0] === fac)) return 0;
+  return Math.max(0, boardWorkforce(fac) - (fac.spent || 0));
+}
+// The facility that can help pay for a card put on this stack of player st.
+const payingFacility = (stack, st) => (st === game ? facilityOf(stack) : null);
+const canAffordOn = (card, stack, st) => paymentPlan(costOf(card), payingFacility(stack, st)) !== null;
+
+// The facility at the bottom of a stack is destroyed: the cards on it stay.
+function ruinFacility(st, slot) {
+  const fac = facilityOf(st.stacks[slot]);
+  if (!fac) return;
+  fac.ruined = true;
+  fac.items = [];
+  st.destroyed++;
+  tidySlot(st, slot);
+}
+// Empty the slot when nothing (or only a destroyed facility) is left on it.
+// The extra slots created by facilities (after the BOARD_SLOTS standard ones)
+// disappear instead.
+function tidySlot(st, slot) {
+  const stack = st.stacks[slot];
+  if (!stack || !stack.length || (stack.length === 1 && stack[0].ruined)) {
+    if (slot >= BOARD_SLOTS) st.stacks.splice(slot, 1);
+    else st.stacks[slot] = null;
+  }
 }
 
 // ---- Special cards (see special_cards/index.js) ------------------------------
@@ -491,9 +543,10 @@ const specialApi = {
       const stack = st.stacks[slot];
       const i = stack ? stack.indexOf(inst) : -1;
       if (i === -1) continue;
+      if (isFacility(inst.card)) { ruinFacility(st, slot); continue; }
       const gone = stack.splice(i);
-      if (!stack.length) st.stacks[slot] = null;
       st.destroyed += gone.length;
+      tidySlot(st, slot);
     }
   },
   formatStat
@@ -606,12 +659,15 @@ function useOnOpponentArea() {
   let msg = specialFor(card).useOnOpponent(specialApi,
     { itemInst, opponent: opp, opponentName: opponentName(), player: game }) || "";
   if (plan.cost > 0) msg += ` (${describePayment(plan)})`;
-  endTurn(msg + cardPlayed(itemInst));
+  afterPlay(msg + cardPlayed(itemInst));
 }
 
 // ---- Rules ------------------------------------------------------------------
 function canPlaceOn(card, stack) {
+  if (isFacility(card)) return false;    // a facility creates its own new slot
   if (!stack) return true; // empty slot
+  if (isFrozen(stack)) return false;     // its facility was destroyed
+  if (stack.length === 1 && facilityOf(stack)) return true;  // any card on a facility
   const top = stack[stack.length - 1].card;
   return sharesType(card, top) && degreeOf(card) < boardDegree(stack[stack.length - 1]);
 }
@@ -621,17 +677,17 @@ function canAfford(card) {
 }
 
 function canPlaceWorkforce() {
-  return game.wfPlaced < WF_PLACEMENTS_PER_TURN;
+  return !!game && (game.plays || 0) < PLAYS_PER_TURN;
 }
 
 // The stat an item changes on a given board card, or null if it can't target it.
 function itemStatFor(item, inst) {
-  if (!inst) return null;
+  if (!inst || inst.ruined) return null;
   if (specialFor(item)) return null;
   if (!onBench(inst) && isPlayCard(inst.card) && affectsRobustness(item)) {
     return { label: "robustness", now: robustnessOf(inst), delta: improveOf(item) };
   }
-  if (onBench(inst) && affectsBudget(item)) {
+  if ((onBench(inst) || isFacility(inst.card)) && affectsBudget(item)) {
     return { label: "budget", now: budgetOf(inst), delta: improveBudgetOf(item) };
   }
   return null;
@@ -640,12 +696,14 @@ function itemStatFor(item, inst) {
 // Can this item be used on this board card?
 function canUseItemOn(item, inst) {
   const sp = specialFor(item);
+  if (inst && inst.ruined) return false;
   if (sp) {
     if (!inst || typeof sp.canTarget !== "function") return false;
     return !!sp.canTarget(specialApi, { item, target: inst, targetOwner: ownerOf(inst) });
   }
   const stat = itemStatFor(item, inst);
   if (!stat) return false;
+  if (!Number.isFinite(stat.now)) return false;   // no budget / robustness: nothing to change
   if (isPermanent(item)) return true;
   return stat.now + stat.delta <= 0; // single use: must destroy
 }
@@ -675,6 +733,7 @@ function itemEffectText(item, inst, above = 0) {
   if (!stat) return "";
   const after = stat.now + stat.delta;
   if (!isPermanent(item) || after <= 0) {
+    if (isFacility(inst.card)) return `destroys ${inst.card.name} (the cards on it stay, but the stack is frozen)`;
     return `destroys ${inst.card.name}${above ? ` and ${above} card(s) above it` : ""}`;
   }
   return `${stat.label} ${formatStat(stat.now)} → ${formatStat(after)}`;
@@ -683,7 +742,12 @@ function itemEffectText(item, inst, above = 0) {
 // Can this hand card do anything right now?
 function hasLegalAction(card) {
   if (isSingleUseWf(card)) return false;
+  if (isPlayCard(card)) {   // a facility's work force may help pay
+    if (isHybridWf(card) && canAfford(card) && canPlaceWorkforce()) return true;
+    return states().some(st => st.stacks.some(stack => canPlaceOn(card, stack) && canAffordOn(card, stack, st)));
+  }
   if (!canAfford(card)) return false;
+  if (isFacility(card)) return true;     // it always creates a new slot
   if (isPermanentWf(card)) return canPlaceWorkforce();
   if (isPlayAlone(card)) return canPlayAlone(card);
   if (isAreaItem(card)) return canUseOnOpponent(card);
@@ -693,11 +757,13 @@ function hasLegalAction(card) {
 }
 
 // Reach of a stack: its cards' reach + STACK_BONUS for each card above the first.
+// (A facility at the bottom of a stack adds no reach and doesn't count.)
 function stackBonus(stack) {
-  return stack && stack.length > 1 ? STACK_BONUS * (stack.length - 1) : 0;
+  const n = physicsOf(stack).length;
+  return n > 1 ? STACK_BONUS * (n - 1) : 0;
 }
 function stackReach(stack) {
-  return stack ? stack.reduce((sum, inst) => sum + boardReach(inst), 0) + stackBonus(stack) : 0;
+  return stack ? physicsOf(stack).reduce((sum, inst) => sum + boardReach(inst), 0) + stackBonus(stack) : 0;
 }
 
 function totalScore(st = game) {
@@ -714,15 +780,25 @@ function selectedInst() {
 function playTo(slot, side = "me") {
   if (!game || game.over) return;
   const inst = selectedInst();
-  if (!inst || !isPlayCard(inst.card)) return;
+  if (!inst || !(isPlayCard(inst.card) || isFacility(inst.card))) return;
   const card = inst.card;
   const st = side === "opp" && opp ? opp : game;
   const where = st === game ? "" : ` on ${opponentName()}'s board`;
   const stack = st.stacks[slot];
 
-  const plan = paymentPlan(costOf(card));
+  if (isFacility(card)) {
+    if (slot !== st.stacks.length) { setStatus(`${card.name} creates its own new slot: click “+ Build here” at the end of the board.`); return; }
+    buildFacility(inst, st, slot, where);
+    return;
+  }
+  const plan = paymentPlan(costOf(card), payingFacility(stack, st));
   if (!plan) {
-    setStatus(`Not enough work force for ${card.name}: you are ${formatStat(shortfall(card))} short.`);
+    setStatus(`Not enough work force for ${card.name}: you are ` +
+      `${formatStat(shortfall(card, payingFacility(stack, st)))} short.`);
+    return;
+  }
+  if (isFrozen(stack)) {
+    setStatus(`This stack is frozen: its facility (${stack[0].card.name}) was destroyed.`);
     return;
   }
   if (!canPlaceOn(card, stack)) {
@@ -741,15 +817,40 @@ function playTo(slot, side = "me") {
   let message;
   inst.items = [];
   specialOnPlay(inst, st);
-  if (stack) {
+  if (stack && stack.length === 1 && facilityOf(stack)) {
     stack.push(inst);
-    message = `Stacked ${card.name}${where} — combo of ${stack.length}, reach ${formatStat(stackReach(stack))}.`;
+    message = `Played ${card.name} on ${stack[0].card.name}${where}.`;
+  } else if (stack) {
+    stack.push(inst);
+    const n = physicsOf(stack).length;
+    message = `Stacked ${card.name}${where} — combo of ${n}, reach ${formatStat(stackReach(stack))}.`;
   } else {
     st.stacks[slot] = [inst];
     message = `Played ${card.name} on a new stack${where}.`;
   }
   if (plan.cost > 0) message += ` (${describePayment(plan)})`;
-  endTurn(message + cardPlayed(inst));
+  afterPlay(message + cardPlayed(inst));
+}
+
+// Build a facility: it creates a new slot (after the standard ones) and
+// becomes the base of a new stack.
+function buildFacility(inst, st, slot, where) {
+  const card = inst.card;
+  const plan = paymentPlan(costOf(card));
+  if (!plan) {
+    setStatus(`Not enough work force for ${card.name}: you are ${formatStat(shortfall(card))} short.`);
+    return;
+  }
+  applyPayment(plan);
+  game.hand = game.hand.filter(i => i.uid !== inst.uid);
+  inst.items = [];
+  inst.spent = 0;
+  specialOnPlay(inst, st);
+  st.stacks.push([inst]);
+  let message = `Built ${card.name}${where}: a new slot for physics cards` +
+    (boardWorkforce(inst) ? ` (+${formatStat(boardWorkforce(inst))} work force per turn for the cards stacked on it).` : ".");
+  if (plan.cost > 0) message += ` (${describePayment(plan)})`;
+  afterPlay(message + cardPlayed(inst));
 }
 
 function useItemOn(slot, index, side = "me") {
@@ -796,7 +897,7 @@ function useItem(where) {
       ? sp.use(specialApi, { itemInst, item, target, targetOwner: st, whose, player: game }) || ""
       : "";
     if (plan.cost > 0) msg += ` (${describePayment(plan)})`;
-    endTurn(msg + cardPlayed(itemInst));
+    afterPlay(msg + cardPlayed(itemInst));
     return;
   }
 
@@ -815,9 +916,12 @@ function useItem(where) {
   if (!isPermanent(item) || current <= 0) {
     const scoreBefore = totalScore(st);
     const wfBefore = boardWfTotal(st);
-    if (where.kind === "stack") {
+    if (where.kind === "stack" && isFacility(target.card)) {
+      ruinFacility(st, where.slot);
+      message += ` ${target.card.name} was destroyed: the cards on it stay, but no card can be added to that stack any more.`;
+    } else if (where.kind === "stack") {
       const destroyed = stack.splice(where.index);
-      if (!stack.length) st.stacks[where.slot] = null;
+      tidySlot(st, where.slot);
       st.destroyed += destroyed.length;
       const lost = scoreBefore - totalScore(st);
       message += destroyed.length > 1
@@ -830,7 +934,7 @@ function useItem(where) {
     }
   }
   if (plan.cost > 0) message += ` (${describePayment(plan)})`;
-  endTurn(message + cardPlayed(itemInst));
+  afterPlay(message + cardPlayed(itemInst));
 }
 
 function placeWorkforce(side = "me") {
@@ -839,10 +943,6 @@ function placeWorkforce(side = "me") {
   if (!inst || !canJoinBench(inst.card)) return;
   const st = side === "opp" && opp ? opp : game;
 
-  if (!canPlaceWorkforce()) {
-    setStatus("You've already placed a work force card this turn.");
-    return;
-  }
   const plan = paymentPlan(costOf(inst.card));
   if (!plan) {
     setStatus(`Not enough work force to recruit ${inst.card.name}.`);
@@ -854,7 +954,6 @@ function placeWorkforce(side = "me") {
   inst.items = [];
   specialOnPlay(inst, st);
   st.wfBoard.push(inst);
-  game.wfPlaced++;
   selected = null;
 
   const wf = boardWorkforce(inst);
@@ -863,16 +962,8 @@ function placeWorkforce(side = "me") {
     ? `${inst.card.name} joined ${whose} work force (+${formatStat(wf)} every turn${st === game ? ", starting now" : ""}).`
     : `${inst.card.name} was set up on ${st === game ? "the" : whose} work force board.`;
   message += cardPlayed(inst);
-  message += resolveDestruction();
   if (plan.cost > 0) message += ` (${describePayment(plan)})`;
-  if (!game.deck.length && !game.hand.length) {   // nothing left to play this turn
-    endTurn(message);
-    return;
-  }
-  render();
-  setStatus(message + " Now play a card, pass or discard.");
-  if (match) sendState(message);
-  checkStuck();
+  afterPlay(message);
 }
 
 function discardSelected() {
@@ -881,18 +972,36 @@ function discardSelected() {
   if (!inst) return;
   game.hand = game.hand.filter(i => i.uid !== inst.uid);
   game.discarded++;
-  endTurn(`Discarded ${inst.card.name}.`);
+  afterPlay(`Discarded ${inst.card.name}.`);
+}
+
+// After each play: the turn goes on until PLAYS_PER_TURN plays were made (or
+// there is no card left in the hand), then it ends automatically.
+function afterPlay(message) {
+  game.plays = (game.plays || 0) + 1;
+  selected = null;
+  message += resolveDestruction();
+  if (game.plays >= PLAYS_PER_TURN || !game.hand.length || (match && match.over)) {
+    endTurn(message);
+    return;
+  }
+  const left = PLAYS_PER_TURN - game.plays;
+  render();
+  setStatus(message + ` ${left === 1 ? "One more play" : `${left} more plays`} this turn — or end your turn.`);
+  if (match) sendState(message);
+  checkStuck();
 }
 
 // Passing draws a card, so it is only possible while your deck has cards
 // (or to end your turn once you have no card at all). With an empty deck you
 // must play or discard a card every turn.
+// Once you have made a play this turn, you can always end it.
 const canPass = () => !!(game && !game.over && (!match || myTurn()) &&
-  (game.deck.length > 0 || game.hand.length === 0));
+  (game.deck.length > 0 || game.hand.length === 0 || (game.plays || 0) > 0));
 
 function passTurn() {
   if (!canPass()) return;
-  endTurn(game.deck.length ? "You passed." : "You ended your turn.");
+  endTurn(game.plays ? "You ended your turn." : game.deck.length ? "You passed." : "You ended your turn.");
 }
 
 function endTurn(message) {
@@ -910,7 +1019,8 @@ function endTurn(message) {
 
   // New turn: the work force board refreshes.
   game.wfSpent = 0;
-  game.wfPlaced = 0;
+  game.plays = 0;
+  for (const stack of game.stacks) { const fac = facilityOf(stack); if (fac) fac.spent = 0; }
   game.turn++;
 
   if (match) {
@@ -926,9 +1036,9 @@ function endTurn(message) {
     render();
     if (myTurn()) {
       setStatus(message + (opp.skip && !opp.skip.pending ? " — bonus turn for you" : ` — ${opponentName()} has no card left, your turn again`) +
-        (isLastTurn() ? " (your last card!)." : "."));
+        (isLastTurn() ? " (your last turn!)." : "."));
     } else {
-      setStatus(message + ` — ${opponentName()}'s turn${isLastTurn() ? " (their last card)" : ""}.`);
+      setStatus(message + ` — ${opponentName()}'s turn${isLastTurn() ? " (their last turn)" : ""}.`);
     }
     sendState(message);
     return;
@@ -951,11 +1061,18 @@ function resolveDestruction() {
       for (let slot = 0; slot < st.stacks.length && !hit; slot++) {
         const stack = st.stacks[slot];
         if (!stack) continue;
-        const index = stack.findIndex(inst => robustnessOf(inst) <= 0);
+        const index = stack.findIndex(inst => !inst.ruined &&
+          (isFacility(inst.card) ? budgetOf(inst) <= 0 : robustnessOf(inst) <= 0));
         if (index === -1) continue;
         const name = stack[index].card.name;
+        if (isFacility(stack[index].card)) {
+          ruinFacility(st, slot);
+          notes.push(`${name} ran out of budget (its stack is frozen)`);
+          hit = true;
+          continue;
+        }
         const destroyed = stack.splice(index);
-        if (!stack.length) st.stacks[slot] = null;
+        tidySlot(st, slot);
         st.destroyed += destroyed.length;
         notes.push(destroyed.length > 1
           ? `${name} and ${destroyed.length - 1} card(s) on it collapsed`
@@ -997,9 +1114,9 @@ function advanceTurn() {
   }
   return false;
 }
-// The player whose turn it is holds their very last card.
-const isLastTurn = () => !!(match && !match.over &&
-  !playerOfTurn().deck.length && playerOfTurn().hand.length <= 1);
+// The player whose turn it is can play all their remaining cards this turn.
+const isLastTurn = () => !!(match && !match.over && !playerOfTurn().deck.length &&
+  playerOfTurn().hand.length <= PLAYS_PER_TURN - (playerOfTurn().plays || 0));
 const roundsPlayed = () => (match ? match.round : 0);
 
 // End the game automatically when nothing more can happen.
@@ -1048,7 +1165,8 @@ function makeGameCard(card) {
   el.className = `card game-card rarity-${rarityClass}`;
   el.dataset.type = card.type || "";
   if (isWorkforce(card)) {
-    el.classList.add("wf-card", isPermanent(card) ? "wf-permanent" : "wf-single");
+    el.classList.add("wf-card", isPermanent(card) || isFacility(card) ? "wf-permanent" : "wf-single");
+    if (isFacility(card)) el.classList.add("facility-card");
   }
   if (isItem(card)) {
     el.classList.add("item-card", isPermanent(card) ? "item-permanent" : "item-single");
@@ -1077,7 +1195,8 @@ function makeGameCard(card) {
   const type = document.createElement("span");
   type.className = "gc-type";
   if (!isPlayCard(card)) {
-    type.textContent = (isItem(card) ? "Item · " : "") + (isPermanent(card) ? "Permanent" : "Single use");
+    type.textContent = isFacility(card) ? "Facility"
+      : (isItem(card) ? "Item · " : "") + (isPermanent(card) ? "Permanent" : "Single use");
     foot.append(type);
   } else {
     const info = typeInfo[card.type] || {};
@@ -1122,7 +1241,8 @@ function render() {
   const inMatch = match && !match.over;
   $("end-game").disabled = !active || !!match;
   $("pass-turn").disabled = !canPass();
-  $("pass-turn").textContent = game && !game.deck.length && !game.hand.length ? "End turn" : "Pass (draw)";
+  $("pass-turn").textContent = game && (game.plays || (!game.deck.length && !game.hand.length))
+    ? (game.deck.length ? "End turn (draw)" : "End turn") : "Pass (draw)";
   $("new-game").disabled = !!inMatch;
   $("new-game").textContent = active && !match ? "Restart" : "New game";
   $("host-game").disabled = !!inMatch || netBusy;
@@ -1252,10 +1372,16 @@ function renderOpponent() {
   $("turn-banner").textContent = match.over
     ? matchResultText()
     : myTurn()
-      ? (isLastTurn() ? "Your LAST card!" : opp.skip && !opp.skip.pending ? "Your bonus turn"
-        : !game.deck.length ? "Your turn — deck empty: play or discard a card" : "Your turn")
-      : `${opponentName()}'s turn${isLastTurn() ? " (last card)" : ""} — waiting…`;
+      ? (isLastTurn() ? "Your LAST turn!" : opp.skip && !opp.skip.pending ? "Your bonus turn"
+        : !game.deck.length && !game.plays ? "Your turn — deck empty: play or discard a card" : "Your turn") +
+        playsLeftText()
+      : `${opponentName()}'s turn${isLastTurn() ? " (last turn)" : ""} — waiting…`;
   $("turn-banner").classList.toggle("last", !match.over && isLastTurn());
+}
+
+function playsLeftText() {
+  const left = PLAYS_PER_TURN - ((game && game.plays) || 0);
+  return ` · ${left} play${left > 1 ? "s" : ""} left`;
 }
 
 function renderHud() {
@@ -1336,7 +1462,8 @@ function renderBoard(st = game, board = $("board"), side = "me") {
 
   const stacks = st ? st.stacks : Array(BOARD_SLOTS).fill(null);
   const inst = selectedInst();
-  const selCard = inst && isPlayCard(inst.card) ? inst.card : null;   // placing a card (either board)
+  // placing a card or a facility (either board)
+  const selCard = inst && (isPlayCard(inst.card) || isFacility(inst.card)) ? inst.card : null;
   const selItem = inst && isItem(inst.card) && !isAreaItem(inst.card) ? inst.card : null;  // targeting with an item
   const affordable = inst ? canAfford(inst.card) : false;
 
@@ -1344,7 +1471,8 @@ function renderBoard(st = game, board = $("board"), side = "me") {
     const slotEl = document.createElement("div");
     slotEl.className = "slot";
 
-    const valid = selCard && affordable && canPlaceOn(selCard, stack);
+    const valid = selCard && canPlaceOn(selCard, stack) &&
+      (isFacility(selCard) ? affordable : canAffordOn(selCard, stack, st));
     if (valid) slotEl.classList.add("valid-target");
     if (selCard && !valid) slotEl.classList.add("invalid-target");
 
@@ -1361,6 +1489,8 @@ function renderBoard(st = game, board = $("board"), side = "me") {
         cardEl.style.setProperty("--i", i);
         if (i === stack.length - 1) cardEl.classList.add("top");
         addBoardOverlays(cardEl, s);
+        if (isFacility(s.card)) cardEl.classList.add("facility-card");
+        if (s.ruined) cardEl.classList.add("ruined");
 
         if (selItem) {
           const ok = affordable && canUseItemOn(selItem, s);
@@ -1383,30 +1513,67 @@ function renderBoard(st = game, board = $("board"), side = "me") {
       });
 
       const top = stack[stack.length - 1].card;
+      const n = physicsOf(stack).length;
       const info = document.createElement("p");
       info.className = "stack-info";
-      info.title = `${typeName(top.type)} · ${stack.length} card(s)`;
+      info.title = `${typeName(top.type)} · ${n} card(s)`;
+      if (facilityOf(stack)) slotEl.classList.add("facility-slot");
+      if (isFrozen(stack)) {
+        slotEl.classList.add("frozen");
+        info.title += " · frozen: its facility was destroyed, no card can be added";
+      }
       const r = document.createElement("strong");
       r.textContent = `Reach ${formatStat(stackReach(stack))}`;
       info.append(r);
-      if (stack.length > 1) {
+      if (n > 1) {
         const t = document.createElement("span");
-        t.textContent = ` ×${stack.length} (+${stackBonus(stack)})`;
+        t.textContent = ` ×${n} (+${stackBonus(stack)})`;
         t.title = `Stack bonus: +${STACK_BONUS} reach per card above the first`;
         info.append(t);
       }
       slotEl.append(pile, info);
+      if (facilityOf(stack)) slotEl.append(facilityInfo(facilityOf(stack), st === game));
     }
 
     if (selCard) {
       makeActivatable(
         slotEl,
-        `Play ${selCard.name} on ${side === "opp" ? opponentName() + "'s" : "your"} slot ${slot + 1}${valid ? "" : " (not allowed)"}`,
+        `${isFacility(selCard) ? "Build" : "Play"} ${selCard.name} on ${side === "opp" ? opponentName() + "'s" : "your"} slot ${slot + 1}${valid ? "" : " (not allowed)"}`,
         () => playTo(slot, side)
       );
     }
     board.append(slotEl);
   });
+
+  // Building a facility: an extra slot appears at the end of the board.
+  if (st && selCard && isFacility(selCard)) {
+    const slotEl = document.createElement("div");
+    slotEl.className = "slot empty-slot new-slot " + (affordable ? "valid-target" : "invalid-target");
+    const label = document.createElement("span");
+    label.textContent = affordable ? "+ Build here (new slot)" : "Can't afford";
+    slotEl.append(label);
+    makeActivatable(slotEl,
+      `Build ${selCard.name} as a new slot on ${side === "opp" ? opponentName() + "'s" : "your"} board`,
+      () => playTo(st.stacks.length, side));
+    board.append(slotEl);
+  }
+}
+
+// Line under a facility stack: work force left this turn, or "frozen".
+function facilityInfo(fac, mine) {
+  const tag = document.createElement("p");
+  tag.className = "facility-tag" + (fac.ruined ? " ruined" : "");
+  if (fac.ruined) {
+    tag.textContent = "Facility destroyed · frozen";
+    tag.title = "This facility was destroyed: the cards on it stay, but no card can be added to this stack.";
+  } else {
+    const total = boardWorkforce(fac);
+    const left = mine ? facilityWfLeft(fac) : total;
+    tag.textContent = `⚒ ${formatStat(left)}/${formatStat(total)} work force`;
+    tag.title = `${fac.card.name} (facility): ${formatStat(total)} work force per turn, only for the cards stacked on it` +
+      (mine ? ` (${formatStat(left)} left this turn)` : "");
+  }
+  return tag;
 }
 
 // Attached item thumbnails and the modified robustness, drawn in the visible
@@ -1418,7 +1585,7 @@ function addBoardOverlays(cardEl, inst) {
     cardEl.classList.toggle("effect-on", active);
     cardEl.title = `${active ? "Effect active" : "Effect inactive"}: ${describeEffects(inst.card)}`;
   }
-  const isWfCard = onBench(inst);
+  const isWfCard = onBench(inst) || isFacility(inst.card);
   const statBase = isWfCard ? baseBudgetOf(inst.card) : baseRobustnessOf(inst.card);
   const statNow = isWfCard ? budgetOf(inst) : robustnessOf(inst);
   const reachDelta = isWfCard ? 0 : boardReach(inst) - reachOf(inst.card);
@@ -1514,7 +1681,9 @@ function renderHand() {
       el.title = `${card.effectActive ? "Effect active" : "Effect inactive"}: ${describeEffects(inst.base)}`;
     }
 
-    const desc = isWorkforce(card)
+    const desc = isFacility(card)
+      ? `${card.name}, facility, work force +${formatStat(workforceOf(card))} for the cards stacked on it, cost ${formatStat(costOf(card))}`
+      : isWorkforce(card)
       ? `${card.name}, work force +${formatStat(workforceOf(card))}, ${isPermanent(card) ? "permanent" : "single use"}`
       : isItem(card)
       ? `${card.name}, item, ${isPermanent(card) ? "permanent" : "single use"}, robustness ${formatStat(improveOf(card))}, budget ${formatStat(improveBudgetOf(card))}, cost ${formatStat(costOf(card))}`
@@ -1546,29 +1715,28 @@ function hintFor(card) {
   if (isSingleUseWf(card)) {
     return "Single-use work force is spent automatically when you play a card. You can also discard it.";
   }
+  if (isPlayCard(card) && !canAfford(card) && hasLegalAction(card)) {
+    return "Choose a highlighted slot: the work force of the facility under it helps pay for this card.";
+  }
   if (!canAfford(card)) {
     return `Not enough work force: you are ${formatStat(shortfall(card))} short. Pass or discard to move on.`;
   }
-  if (isPermanentWf(card)) {
-    return canPlaceWorkforce()
-      ? "Click the work force board to place it."
-      : "You've already placed a work force card this turn.";
+  if (isFacility(card)) {
+    return hasLegalAction(card)
+      ? "Click “+ Build here” at the end of the board: the facility creates a new slot, and its work force pays for the cards stacked on it."
+      : "You can't build this facility right now.";
   }
+  if (isPermanentWf(card)) return "Click the work force board to place it.";
   if (isHybridWf(card)) {
-    const board = states().some(st => st.stacks.some(stack => canPlaceOn(card, stack)));
-    const bench = canPlaceWorkforce();
-    if (board && bench) return "Choose a highlighted slot on the board, or click the work force board to recruit it as work force.";
-    if (bench) return "No legal place on the board, but you can click the work force board to recruit it as work force.";
-    if (board) return "Choose a highlighted slot on the board (you've already placed work force this turn).";
-    return "No legal place for this card right now — you can discard it.";
+    const board = states().some(st => st.stacks.some(stack => canPlaceOn(card, stack) && canAffordOn(card, stack, st)));
+    return board
+      ? "Choose a highlighted slot on the board, or click the work force board to recruit it as work force."
+      : "No legal place on the board, but you can click the work force board to recruit it as work force.";
   }
   if (isBenchItem(card)) {
-    const targets = itemTargets(card).length > 0;
-    const bench = canPlaceWorkforce();
-    if (targets && bench) return "Click the work force board to set it up there, or a highlighted card to use it on.";
-    if (bench) return "Click the work force board to set it up there.";
-    if (targets) return "Click a highlighted card to use it on (you've already placed work force this turn).";
-    return "You've already placed something on the work force board this turn.";
+    return itemTargets(card).length > 0
+      ? "Click the work force board to set it up there, or a highlighted card to use it on."
+      : "Click the work force board to set it up there.";
   }
   if (isPlayAlone(card)) {
     return canPlayAlone(card) ? "Press “Play” to use it." : "It can't be played right now.";
@@ -1601,7 +1769,13 @@ function renderSelectionBar() {
   bar.hidden = false;
 
   let text;
-  if (isWorkforce(card)) {
+  if (isFacility(card)) {
+    const plan = paymentPlan(costOf(card));
+    text = `${card.name} — facility · a new slot on the board · work force +${formatStat(workforceOf(card))} ` +
+      "per turn, only for the cards stacked on it" +
+      (baseBudgetOf(card) !== Infinity ? ` · budget ${formatStat(baseBudgetOf(card))}` : "") + " · " +
+      (plan ? describePayment(plan) : `cost ${formatStat(costOf(card))} (can't afford)`);
+  } else if (isWorkforce(card)) {
     text = `${card.name} — work force +${formatStat(workforceOf(card))} · ` +
       (isPermanent(card) ? "permanent" : "single use") +
       (isPermanent(card) && baseBudgetOf(card) !== Infinity ? ` · budget ${formatStat(baseBudgetOf(card))}` : "");
@@ -1639,7 +1813,7 @@ function renderSelectionBar() {
   const eff = describeEffects(inst.base);
   if (eff) text += ` · effect${card.effectActive ? " (active)" : ""}: ${eff}`;
   const spc = specialFor(card);
-  if (spc && typeof spc.describe === "function" && !isItem(card)) text += ` · ${spc.describe(card)}`;
+  if (spc && typeof spc.describe === "function" && !isItem(card) && !isFacility(card)) text += ` · ${spc.describe(card)}`;
   $("sel-play").hidden = !isPlayAlone(card);
   $("sel-play").disabled = !(canPlayAlone(card) && canAfford(card));
   $("selection-text").textContent = text;
@@ -1783,7 +1957,7 @@ function newPlayerState(side, deckIds) {
   return {
     side, deck, hand: deck.splice(0, HAND_SIZE),
     stacks: Array(BOARD_SLOTS).fill(null), wfBoard: [],
-    wfSpent: 0, wfPlaced: 0, turn: 1, discarded: 0, consumed: 0,
+    wfSpent: 0, plays: 0, turn: 1, discarded: 0, consumed: 0,
     destroyed: 0, itemsUsed: 0, over: false, lastDrawn: null, skip: null
   };
 }
@@ -1792,6 +1966,8 @@ function newPlayerState(side, deckIds) {
 function serInst(inst) {
   const o = { u: inst.uid, id: inst.base.id };
   if (inst.data) o.d = inst.data;
+  if (inst.ruined) o.r = 1;
+  if (inst.spent) o.s = inst.spent;
   if (inst.items && inst.items.length) o.it = inst.items.map(serInst);
   return o;
 }
@@ -1802,6 +1978,8 @@ function deInst(o) {
   const inst = makeInst(card, o.u);
   inst.items = (o.it || []).map(deInst);
   if (o.d) inst.data = o.d;
+  if (o.r) inst.ruined = true;
+  if (o.s) inst.spent = o.s;
   return inst;
 }
 
@@ -1811,7 +1989,7 @@ function serPlayer(st) {
     deck: st.deck.map(serInst), hand: st.hand.map(serInst),
     stacks: st.stacks.map(stack => (stack ? stack.map(serInst) : null)),
     wfBoard: st.wfBoard.map(serInst),
-    wfSpent: st.wfSpent, wfPlaced: st.wfPlaced, turn: st.turn, discarded: st.discarded,
+    wfSpent: st.wfSpent, plays: st.plays || 0, turn: st.turn, discarded: st.discarded,
     consumed: st.consumed, destroyed: st.destroyed, itemsUsed: st.itemsUsed,
     over: st.over, lastDrawn: st.lastDrawn,
     skip: st.skip ? { item: serInst(st.skip.item), pending: !!st.skip.pending } : null
@@ -1850,7 +2028,7 @@ function receiveState(msg) {
   if (match.over) {
     setStatus(`${what} ${match.resigned != null ? "" : roundsPlayed() + " rounds played — "}${matchResultText()}${h}`.trim());
   } else if (myTurn() && !wasMyTurn) {
-    setStatus(`${what} — ${isLastTurn() ? "your LAST card" : "your turn"} (round ${match.round})` +
+    setStatus(`${what} — ${isLastTurn() ? "your LAST turn" : "your turn"} (round ${match.round})` +
       (!game.deck.length && game.hand.length > 1 ? " — your deck is empty: play or discard a card." : ".").replace(/^ — /, ""));
   } else if (what) {
     setStatus(what);
@@ -1865,6 +2043,7 @@ function opponentView(log) {
     .replace(/^You passed\./, "passed.")
     .replace(/\byour work force\b/g, "their work force")
     .replace(/ Now play a card, pass or discard\./g, "")
+    .replace(/^You ended your turn\./, "ended their turn.")
     .split(`${myName()}'s `).join("your ")
     .trim();
 }
