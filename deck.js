@@ -2,7 +2,7 @@
 // collection. The deck is saved in this browser and used by solo and online
 // games (game.js calls deckForGame()).
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-11-30b";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01b";
 
 // ---- Tunable settings -------------------------------------------------------
 // A deck has exactly DECK_SIZE cards (set DECK_MIN lower to allow smaller decks).

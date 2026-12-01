@@ -55,11 +55,11 @@
 //   Connection: PeerJS (browser to browser; peerjs.min.js must sit next to
 //   index.html). Add ?local=1 to the address to test with two tabs instead.
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-11-30b";
-import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-11-30b";
-import { specialFor } from "./special_cards/index.js?v=2026-11-30b";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01b";
+import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-12-01b";
+import { specialFor } from "./special_cards/index.js?v=2026-12-01b";
 
-const GAME_VERSION = "2026-11-30b";
+const GAME_VERSION = "2026-12-01b";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -157,8 +157,12 @@ const budgetOf = inst =>
 
 // Current robustness of a card on the board, including attached items.
 const robustnessOf = inst =>
-  baseRobustnessOf(inst.card) + (inst.items || []).reduce((s, it) => s + improveOf(it.card), 0) +
+  baseRobustnessOf(inst.card) + (inst.items || []).reduce((s, it) => s + itemRobustness(it), 0) +
   effectBonus(inst, "robustness");
+// Robustness change given by an attached item: its "improve robustness", or
+// the value a special card stored in its data (e.g. "Decisive discovery").
+const itemRobustness = it =>
+  it.data && Number.isFinite(it.data.robustness) ? it.data.robustness : improveOf(it.card);
 const typeName = type => (typeInfo[type] || {}).name || type || "Unclassified";
 
 // ---- Conditional effects ------------------------------------------------------
@@ -290,7 +294,7 @@ function describeEffects(card) {
 }
 
 // Effective stats of cards ON A BOARD (base value + items + active effect).
-const boardReach = inst => reachOf(inst.card) + effectBonus(inst, "reach");
+const boardReach = inst => shownReach(inst.card) + effectBonus(inst, "reach");
 const boardDegree = inst => degreeOf(inst.card) + effectBonus(inst, "degree");
 const boardWorkforce = inst => workforceOf(inst.card) + effectBonus(inst, "workforce");
 
@@ -349,6 +353,59 @@ function saveBest(n) {
   try { localStorage.setItem(BEST_KEY, String(n)); } catch { /* ignore */ }
 }
 
+// ---- Weekly bonus --------------------------------------------------------------
+// Every week (Monday 00:00 UTC to Sunday), one physics category is drawn at
+// random: its cards (main type or subtype) get +WEEKLY_BONUS reach. The draw
+// only depends on the week, so every player gets the same category. Online,
+// the host's category is used for the whole game.
+const WEEKLY_BONUS = 5;
+const physicsTypes = Object.keys(typeInfo).filter(k => k !== "workforce" && k !== "item");
+function weekNumber(date = new Date()) {
+  // days since 1970-01-01 (a Thursday) + 3 -> weeks starting on Monday
+  return Math.floor((Math.floor(date.getTime() / 86400000) + 3) / 7);
+}
+function weeklyCategory(date = new Date()) {
+  if (!physicsTypes.length) return null;
+  let x = (weekNumber(date) + 0x9e3779b9) >>> 0;   // small integer hash
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  return physicsTypes[x % physicsTypes.length];
+}
+// The category in force: the current game's, or this week's.
+function featuredType() {
+  if (match && match.featured !== undefined) return match.featured;
+  if (game && game.featured !== undefined) return game.featured;
+  return weeklyCategory();
+}
+const weeklyBonus = card =>
+  isPlayCard(card) && featuredType() && typesOf(card).has(normType(featuredType())) ? WEEKLY_BONUS : 0;
+// Reach printed on a card, with the weekly bonus.
+const shownReach = card => reachOf(card) + weeklyBonus(card);
+
+function renderWeekly() {
+  const el = $("weekly-bonus");
+  if (!el) return;
+  const t = featuredType();
+  el.hidden = !t;
+  if (!t) return;
+  const info = typeInfo[t] || {};
+  el.replaceChildren();
+  if (info.logo) {
+    const img = document.createElement("img");
+    img.src = info.logo;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    el.append(img);
+  }
+  const text = document.createElement("span");
+  const thisWeek = t === weeklyCategory();
+  text.innerHTML = `${thisWeek ? "This week" : "This game"}: <strong></strong> cards get +${WEEKLY_BONUS} reach`;
+  text.querySelector("strong").textContent = info.name || t;
+  el.append(text);
+  el.title = "A physics category is drawn every week (from Monday): its cards, by main type or subtype, get a reach bonus.";
+}
+
 // ---- Game state -------------------------------------------------------------
 let game = null;        // your state: deck, hand, boards...
 let opp = null;         // opponent's state (two-player games only)
@@ -387,7 +444,8 @@ function newGame() {
     destroyed: 0,
     itemsUsed: 0,
     over: false,
-    lastDrawn: null
+    lastDrawn: null,
+    featured: weeklyCategory()
   };
   selected = null;
   render();
@@ -537,6 +595,16 @@ const specialApi = {
   // The player st skips their next turn ("Skip turn" card).
   skipTurn(st, itemInst) {
     st.skip = { item: itemInst, pending: true };
+  },
+  robustnessOf: inst => robustnessOf(inst),
+  // A physics card in a stack of a main board (not on a bench, not a facility).
+  isPhysicsOnBoard: inst => !!inst && isPlayCard(inst.base || inst.card) && !onBench(inst) && !!groupOf(inst),
+  isFacility: inst => !!inst && isFacility(inst.base || inst.card),
+  // Discard a work force card from wherever it is: its bench, or the board for
+  // a facility (destroyed: the cards on it stay, the stack is frozen).
+  discardWorkforce(st, inst) {
+    if (st.wfBoard.includes(inst)) specialApi.discardFromBench(st, inst);
+    else specialApi.discardFromBoard(st, inst);
   },
   discardFromBoard(st, inst) {
     for (let slot = 0; slot < st.stacks.length; slot++) {
@@ -853,6 +921,50 @@ function buildFacility(inst, st, slot, where) {
   afterPlay(message + cardPlayed(inst));
 }
 
+// Small dialog: pick one of several ways to use a card.
+// options = [{ id, label, detail?, disabled?, reason? }]; onPick(id).
+function showChoice(title, options, onPick) {
+  closeChoice();
+  const box = document.createElement("div");
+  box.id = "choice-box";
+  box.className = "choice-box";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", title);
+  const h = document.createElement("p");
+  h.className = "choice-title";
+  h.textContent = title;
+  box.append(h);
+  for (const opt of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "choice-option";
+    btn.disabled = !!opt.disabled;
+    const label = document.createElement("strong");
+    label.textContent = opt.label;
+    btn.append(label);
+    const detail = opt.disabled ? opt.reason : opt.detail;
+    if (detail) {
+      const d = document.createElement("span");
+      d.textContent = detail;
+      btn.append(d);
+    }
+    btn.addEventListener("click", () => { closeChoice(); onPick(opt.id); });
+    box.append(btn);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary choice-cancel";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", closeChoice);
+  box.append(cancel);
+  document.body.append(box);
+  (box.querySelector(".choice-option:not(:disabled)") || cancel).focus();
+}
+function closeChoice() {
+  const box = document.getElementById("choice-box");
+  if (box) box.remove();
+}
+
 function useItemOn(slot, index, side = "me") {
   useItem({ side, kind: "stack", slot, index });
 }
@@ -878,6 +990,14 @@ function useItem(where) {
     return;
   }
   const stat = itemStatFor(item, target);
+  const spc = specialFor(item);
+  if (spc && typeof spc.choices === "function" && canUseItemOn(item, target) && !where.choice) {
+    // The card can be used in several ways: ask which one.
+    const t = { item, target, targetOwner: st, whose, player: game };
+    showChoice(`${item.name} on ${whose}${target.card.name}`, spc.choices(specialApi, t) || [],
+      choice => useItem({ ...where, choice }));
+    return;
+  }
   if (!canUseItemOn(item, target)) {
     setStatus(
       !stat
@@ -894,7 +1014,7 @@ function useItem(where) {
   const sp = specialFor(item);
   if (sp) {
     let msg = typeof sp.use === "function"
-      ? sp.use(specialApi, { itemInst, item, target, targetOwner: st, whose, player: game }) || ""
+      ? sp.use(specialApi, { itemInst, item, target, targetOwner: st, whose, player: game, choice: where.choice }) || ""
       : "";
     if (plan.cost > 0) msg += ` (${describePayment(plan)})`;
     afterPlay(msg + cardPlayed(itemInst));
@@ -1209,7 +1329,11 @@ function makeGameCard(card) {
       type.append(logo);
     }
     type.append(document.createTextNode(info.name || card.type || ""));
-    foot.append(type, badge("gc-reach", formatStat(reachOf(card)), "Reach"));
+    const bonus = weeklyBonus(card);
+    const reach = badge("gc-reach", formatStat(shownReach(card)),
+      bonus ? `Reach ${formatStat(reachOf(card))} +${bonus} (weekly bonus)` : "Reach");
+    if (bonus) reach.classList.add("boosted");
+    foot.append(type, reach);
   }
 
   el.append(head, art, foot);
@@ -1231,6 +1355,8 @@ function makeActivatable(el, label, onActivate) {
 
 function render() {
   if (match && !myTurn()) selected = null;
+  closeChoice();   // any change closes an open choice dialog
+  renderWeekly();
   renderHud();
   renderWorkforceBoard();
   renderBoard();
@@ -1588,7 +1714,7 @@ function addBoardOverlays(cardEl, inst) {
   const isWfCard = onBench(inst) || isFacility(inst.card);
   const statBase = isWfCard ? baseBudgetOf(inst.card) : baseRobustnessOf(inst.card);
   const statNow = isWfCard ? budgetOf(inst) : robustnessOf(inst);
-  const reachDelta = isWfCard ? 0 : boardReach(inst) - reachOf(inst.card);
+  const reachDelta = isWfCard ? 0 : boardReach(inst) - shownReach(inst.card);
   if (!items.length && statNow === statBase && !reachDelta) return;
 
   const strip = document.createElement("div");
@@ -1598,7 +1724,7 @@ function addBoardOverlays(cardEl, inst) {
     chip.className = "gc-item-chip";
     chip.src = it.card.image;
     chip.alt = it.card.name;
-    const d = isWfCard ? improveBudgetOf(it.card) : improveOf(it.card);
+    const d = isWfCard ? improveBudgetOf(it.card) : itemRobustness(it);
     chip.title = `${it.card.name} (${d >= 0 ? "+" : ""}${formatStat(d)} ${isWfCard ? "budget" : "robustness"})`;
     chip.addEventListener("click", event => {
       if (selected === null) {
@@ -1632,7 +1758,7 @@ function addBoardOverlays(cardEl, inst) {
     const r = document.createElement("span");
     r.className = "gc-rob reach " + (reachDelta > 0 ? "up" : "down");
     r.textContent = formatStat(boardReach(inst));
-    r.title = `Reach ${formatStat(reachOf(inst.card))} → ${formatStat(boardReach(inst))}`;
+    r.title = `Reach ${formatStat(shownReach(inst.card))} → ${formatStat(boardReach(inst))}`;
     strip.append(r);
   }
   if (items.some(it => !specialFor(it.base || it.card)) || now !== base) {
@@ -1687,7 +1813,7 @@ function renderHand() {
       ? `${card.name}, work force +${formatStat(workforceOf(card))}, ${isPermanent(card) ? "permanent" : "single use"}`
       : isItem(card)
       ? `${card.name}, item, ${isPermanent(card) ? "permanent" : "single use"}, robustness ${formatStat(improveOf(card))}, budget ${formatStat(improveBudgetOf(card))}, cost ${formatStat(costOf(card))}`
-      : `${card.name}, ${typeName(card.type)}, cost ${formatStat(costOf(card))}, degree ${formatStat(degreeOf(card))}, reach ${formatStat(reachOf(card))}`;
+      : `${card.name}, ${typeName(card.type)}, cost ${formatStat(costOf(card))}, degree ${formatStat(degreeOf(card))}, reach ${formatStat(shownReach(card))}`;
 
     if (match && !myTurn()) {
       // Not your turn: cards can still be inspected.
@@ -1798,7 +1924,7 @@ function renderSelectionBar() {
     const plan = paymentPlan(costOf(card));
     const rob = baseRobustnessOf(card);
     text = `${card.name} — ${typeName(card.type)} · degree ${formatStat(degreeOf(card))}` +
-      ` · reach ${formatStat(reachOf(card))}` +
+      ` · reach ${formatStat(shownReach(card))}` + (weeklyBonus(card) ? " (weekly bonus)" : "") +
       (rob === Infinity ? "" : ` · robustness ${formatStat(rob)}`) + " · " +
       (plan ? describePayment(plan) : `cost ${formatStat(costOf(card))} (can't afford)`);
   }
@@ -1833,6 +1959,71 @@ let netBusy = false;   // connecting
 // >= 30, i.e. two more. Only games played to the end count.
 const H_STEP = 10;
 const HINDEX_KEY = "my-gacha-hindex-v2";
+// Ranking of the players you have met online (saved in this browser).
+const MET_KEY = "my-gacha-players-met-v1";
+const PLAYER_ID_KEY = "my-gacha-player-id";
+const RANKING_SIZE = 3;
+const playerId = (() => {
+  try {
+    let id = localStorage.getItem(PLAYER_ID_KEY);
+    if (!id) {
+      id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem(PLAYER_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return "anon-" + Math.random().toString(36).slice(2);
+  }
+})();
+function loadMet() {
+  try {
+    const o = JSON.parse(localStorage.getItem(MET_KEY) || "{}");
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  } catch { return {}; }
+}
+let playersMet = loadMet();
+// Remember the opponent of the current online game and their h±.
+function rememberOpponent() {
+  if (!match || !match.names) return;
+  const h = oppHIndex();
+  if (h === null) return;
+  const name = String(match.names[1 - match.me] || "Opponent").slice(0, 24);
+  let key = (match.ids && match.ids[1 - match.me]) || "name:" + name;
+  if (key === playerId) key = "name:" + name;   // two tabs of the same browser (?local=1 tests)
+  playersMet[key] = { name, h, at: Date.now() };
+  const keys = Object.keys(playersMet).sort((a, b) => playersMet[b].at - playersMet[a].at);
+  for (const k of keys.slice(200)) delete playersMet[k];
+  try { localStorage.setItem(MET_KEY, JSON.stringify(playersMet)); } catch { /* ignore */ }
+  renderRanking();
+}
+function renderRanking() {
+  const box = $("ranking-list");
+  if (!box) return;
+  const me = { name: ($("player-name").value.trim() || "You"), h: myH(), me: true, at: Infinity };
+  const all = [...Object.values(playersMet).filter(p => p && Number.isFinite(p.h)), me]
+    .sort((a, b) => b.h - a.h || (b.at || 0) - (a.at || 0));
+  const rows = all.slice(0, RANKING_SIZE).map((p, i) => ({ ...p, rank: i + 1 }));
+  const myRank = all.indexOf(me) + 1;
+  if (myRank > RANKING_SIZE) rows.push({ ...me, rank: myRank, gap: true });
+  box.replaceChildren(...rows.map(p => {
+    const li = document.createElement("li");
+    li.className = (p.me ? "me" : "") + (p.gap ? " gap" : "");
+    const rank = document.createElement("span");
+    rank.className = "rk";
+    rank.textContent = `#${p.rank}`;
+    const name = document.createElement("span");
+    name.className = "nm";
+    name.textContent = p.me ? `${p.name} (you)` : p.name;
+    const h = document.createElement("strong");
+    h.textContent = String(p.h);
+    h.title = "h± index";
+    li.append(rank, name, h);
+    return li;
+  }));
+  $("ranking-note").textContent = all.length > 1
+    ? `Among you and the ${all.length - 1} player(s) you have played online.`
+    : "Play online games: the players you meet appear here.";
+}
 function loadHIndex() {
   try {
     const o = JSON.parse(localStorage.getItem(HINDEX_KEY) || "{}");
@@ -1874,6 +2065,7 @@ function nextHText(wins) {
 // Returns a short message, or "" if nothing changed.
 function recordMatch() {
   if (!match || !match.over || !opp || !match.id) return "";
+  rememberOpponent();
   if (match.resigned !== undefined && match.resigned !== null) return ""; // abandoned games don't count
   if (hindex.recorded.includes(match.id)) return "";
   const margin = totalScore() - totalScore(opp);
@@ -1903,6 +2095,7 @@ function oppHIndex() {
 }
 
 function renderHIndex() {
+  renderRanking();
   $("my-hindex").textContent = String(myH());
   $("stat-games").textContent = String(hindex.games);
   $("stat-wins").textContent = String(hindex.wins.length);
@@ -2018,10 +2211,12 @@ function sendState(log = "") {
 function receiveState(msg) {
   const me = match ? match.me : (mySide === "a" ? 0 : 1);
   const wasMyTurn = match && myTurn();
+  const firstState = !match;
   match = { ...msg.match, me };
   game = dePlayer(msg.players[me]);
   opp = dePlayer(msg.players[1 - me]);
   selected = null;
+  if (firstState) rememberOpponent();
   const h = match.over ? recordMatch() : "";
   render();
   const what = msg.log ? `${opponentName()}: ${opponentView(msg.log)}` : "";
@@ -2056,6 +2251,8 @@ function onNetMessage(msg) {
       // Host: the guest sent their name and deck -> set up the game.
       match = {
         id: randomCode() + Date.now().toString(36),
+        featured: weeklyCategory(),
+        ids: [playerId, String(msg.id || "")],
         me: 0, turn: 0, round: 1, lastRound: null, over: false, resigned: null,
         names: [$("player-name").value.trim() || "Host", String(msg.name || "Guest").slice(0, 24)],
         hw: [hindex.wins, Array.isArray(msg.wins) ? msg.wins.filter(Number.isFinite).slice(-500) : []]
@@ -2064,6 +2261,7 @@ function onNetMessage(msg) {
       opp = newPlayerState("b", Array.isArray(msg.deck) ? msg.deck : []);
       selected = null;
       setNet(`Connected to ${opponentName()}.`);
+      rememberOpponent();
       $("versus-panel").open = false;
       showView("play-view");
       render();
@@ -2197,7 +2395,7 @@ async function joinGame(code) {
   mySide = "b";
   netBusy = true;
   render();
-  const hello = { t: "hello", name: $("player-name").value.trim() || "Guest", deck, wins: hindex.wins };
+  const hello = { t: "hello", name: $("player-name").value.trim() || "Guest", deck, wins: hindex.wins, id: playerId };
 
   if (useLocalTransport) {
     net = localTransport(code);
@@ -2298,6 +2496,8 @@ $("player-name").addEventListener("change", () => {
   try { localStorage.setItem("my-gacha-player-name", $("player-name").value.trim()); } catch { /* ignore */ }
 });
 renderHIndex();
+renderRanking();
+$("player-name").addEventListener("input", renderRanking);
 // Opened from an invitation link: prefill the code.
 {
   const code = new URLSearchParams(location.search).get("join");
@@ -2341,6 +2541,10 @@ $("sel-inspect").addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && document.getElementById("choice-box")) {
+    closeChoice();
+    return;
+  }
   if (event.key === "Escape" && selected !== null && $("card-modal").hidden) {
     selected = null;
     render();

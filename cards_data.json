@@ -401,8 +401,7 @@
     "weight": 40,
     "image": "cards/phys_card_game-figure32.png",
     "description": "discard a card of robustness <80 -- or -- attached to a card, robustness +20",
-    "permanent": "false",
-    "improve robustness": "-80" },
+    "special": "decisive-discovery" },
 
   { "id": "034",
     "name": "plagiarism",
@@ -1042,7 +1041,7 @@
     "type": "condmatt",
     "subtypes": ["electromag"],
     "rarity": "Legendary",
-    "weight": 20,
+    "weight": 1,
     "image": "cards/phys_card_game-figure87.png",
     "description": "",
     "degree": "8",

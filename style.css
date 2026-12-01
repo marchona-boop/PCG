@@ -1806,3 +1806,59 @@ body.playing header.has-orbit { padding: 16px 16px 14px; }
 .slot.frozen .stack { opacity: .85; }
 .slot.new-slot { border-style: dashed; }
 .slot.new-slot span { text-align: center; }
+
+/* ---- Ranking (players met) ---- */
+.ranking {
+  flex-basis: 100%;
+  max-width: 360px;
+  margin: 2px auto 0;
+  padding: 6px 10px;
+  border-top: 1px solid #30425d;
+}
+.ranking-title {
+  margin: 0 0 4px; text-align: center; font-size: 0.7rem; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--muted);
+}
+.ranking-title .pm { display: inline-flex; font-size: 0.85em; text-transform: none; }
+.ranking-list { list-style: none; margin: 0; padding: 0; }
+.ranking-list li {
+  display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; border-radius: 6px; font-size: 0.9rem;
+}
+.ranking-list li .rk { width: 2.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ranking-list li .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ranking-list li strong { color: #ffe2a3; font-variant-numeric: tabular-nums; }
+.ranking-list li:first-child .rk { color: #ffd36b; }
+.ranking-list li.me { background: rgba(120, 190, 255, 0.12); }
+.ranking-list li.gap { margin-top: 4px; border-top: 1px dashed #30425d; border-radius: 0; }
+.ranking-note { margin: 4px 0 0; text-align: center; font-size: 0.72rem; color: var(--muted); }
+
+/* ---- Weekly bonus ---- */
+.weekly-bonus {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  max-width: 820px; margin: 4px auto 6px; font-size: 0.88rem; color: var(--text);
+}
+.weekly-bonus[hidden] { display: none; }
+.weekly-bonus img { width: 22px; height: 22px; object-fit: contain; }
+.weekly-bonus strong { color: #ffd36b; }
+.game-card .gc-reach.boosted { background: #ffd36b; color: #2a1d00; }
+
+/* ---- Choice dialog (cards with several effects) ---- */
+.choice-box {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 50; width: min(420px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px; border-radius: 14px;
+  background: #14243d; border: 1px solid #4a6a96;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+.choice-title { margin: 0 0 2px; text-align: center; font-weight: 700; color: var(--text); }
+.choice-option {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  padding: 9px 12px; border-radius: 10px; border: 1px solid #3b5a85;
+  background: #1b3354; color: var(--text); font: inherit; cursor: pointer;
+}
+.choice-option:hover:not(:disabled), .choice-option:focus-visible { background: #24426b; border-color: var(--accent); }
+.choice-option strong { color: var(--accent); }
+.choice-option span { font-size: 0.82rem; color: var(--muted); }
+.choice-option:disabled { opacity: 0.5; cursor: not-allowed; }
+.choice-cancel { align-self: center; }
