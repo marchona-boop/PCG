@@ -26,6 +26,10 @@
 //                         opponent's area instead of on one card (see skip-turn.js)
 //   canUseOnOpponent(api, o) / useOnOpponent(api, o)
 //                         o = { itemInst, opponent, opponentName, player }
+//   choices(api, t)     the item can be used in several ways: when a target is
+//                       clicked, a dialog lists these options
+//                       [{ id, label, detail, disabled, reason }] and use()
+//                       then gets t.choice = the chosen id (see decisive-discovery.js)
 //   playAlone             true: played with the "Play" button, no target, and
 //                         the turn goes on (see draw3cards.js)
 //   canPlay(api, o) / play(api, o)   o = { itemInst, player }
@@ -39,11 +43,12 @@
 // item.data is a small object saved with the card (also sent to the
 // opponent in online games): use it for counters and the like.
 
-import publishOrPerish from "./publish-or-perish.js";
+import publishOrPerish from "./publish-or-perish.js?v=2026-12-01b";
 import skipTurn from "./skip-turn.js";
 import draw3cards from "./draw3cards.js";
 import spy from "./spy.js";
 import facility from "./facility.js";
+import decisiveDiscovery from "./decisive-discovery.js";
 
 const ALL = [
   publishOrPerish,
@@ -51,6 +56,7 @@ const ALL = [
   draw3cards,
   spy,
   facility,
+  decisiveDiscovery,
 ];
 
 const byId = new Map(ALL.map(s => [norm(s.id), s]));

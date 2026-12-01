@@ -1,6 +1,7 @@
 // "Publish or perish"
 //
-// Item placed on a work force card of a bench (normally your opponent's).
+// Item placed on a work force card: on a bench, or a facility on a board
+// (normally your opponent's).
 // The owner of that work force card then has TURNS of their own turns to put
 // into play a card whose name contains one of RELEASE_NAMES. If they do, the
 // "Publish or perish" card is removed. If they don't, the work force card is
@@ -18,7 +19,7 @@
 // ---- Tunable settings -------------------------------------------------------
 // Text that, found in the name of a card put into play, counts as publishing
 // (case-insensitive: "paper" matches "Nature paper" or "White Paper").
-const RELEASE_NAMES = ["paper", "article", "preprint", "publication", "physical review", "Physical Review", "journal"];
+const RELEASE_NAMES = ["paper", "article", "preprint", "publication"];
 const TURNS = 3;
 // -----------------------------------------------------------------------------
 
@@ -46,9 +47,10 @@ export default {
       `play a card named ${quoted(releaseNames(card))}, or that work force card is discarded`;
   },
 
-  // Only work force cards on a bench, and not twice on the same card.
+  // Only work force cards (on a bench, or a facility on a board), and not
+  // twice on the same card.
   canTarget(api, { item, target }) {
-    if (!api.onBench(target)) return false;
+    if (!api.onBench(target) && !(api.isFacility(target) && !target.ruined)) return false;
     return !(target.items || []).some(it => api.specialId(it.card) === "publishorperish");
   },
 
@@ -94,7 +96,8 @@ export default {
     if (player.side === d.placedBy && player.turn === d.placedOnTurn) return ""; // placed this turn
     d.turnsLeft--;
     if (d.turnsLeft > 0) return "";
-    api.discardFromBench(holderOwner, holder);
-    return `${holder.card.name} perished: nothing was published in time.`;
+    api.discardWorkforce(holderOwner, holder);
+    return `${holder.card.name} perished: nothing was published in time` +
+      (api.isFacility(holder) ? " (the cards on it stay, but its stack is frozen)." : ".");
   }
 };
