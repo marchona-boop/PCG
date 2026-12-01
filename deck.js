@@ -2,7 +2,7 @@
 // collection. The deck is saved in this browser and used by solo and online
 // games (game.js calls deckForGame()).
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01b";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01c";
 
 // ---- Tunable settings -------------------------------------------------------
 // A deck has exactly DECK_SIZE cards (set DECK_MIN lower to allow smaller decks).
@@ -11,6 +11,8 @@ export const DECK_MIN = DECK_MAX;
 const DECK_KEY = "my-gacha-deck-v1";
 // At most this many cards of each rarity in a deck (rarities not listed: no limit).
 export const RARITY_LIMITS = { Legendary: 5, Rare: 10 };
+// At most this many copies of a same card of these rarities.
+export const MAX_COPIES = { Legendary: 1 };
 // -----------------------------------------------------------------------------
 
 const $ = id => document.getElementById(id);
@@ -77,19 +79,49 @@ function rarityCounts(d) {
   return out;
 }
 
-// Rarities over their limit in a deck: [{ rarity, count, limit }].
+const maxCopies = card => {
+  const r = String((card && card.rarity) || "").trim().toLowerCase();
+  const k = Object.keys(MAX_COPIES).find(x => x.toLowerCase() === r);
+  return k ? MAX_COPIES[k] : Infinity;
+};
+
+// What breaks the rarity rules in a deck: [{ rarity, text }] (empty if fine).
 function rarityProblems(d) {
   const counts = rarityCounts(d);
-  return Object.entries(RARITY_LIMITS)
+  const out = Object.entries(RARITY_LIMITS)
     .filter(([k, limit]) => counts[k] > limit)
-    .map(([k, limit]) => ({ rarity: k, count: counts[k], limit }));
+    .map(([k, limit]) => ({
+      rarity: k,
+      text: `remove ${counts[k] - limit} ${k.toLowerCase()} card(s) (${counts[k]} in the deck, at most ${limit} allowed)`
+    }));
+  for (const [id, n] of Object.entries(d)) {
+    const card = cardOf(id);
+    const max = maxCopies(card);
+    if (n > max) {
+      out.push({
+        rarity: card.rarity,
+        text: `remove ${n - max} copy(ies) of ${card.name} (a ${String(card.rarity).toLowerCase()} card ` +
+          `can be in a deck ${max === 1 ? "only once" : `at most ${max} times`})`
+      });
+    }
+  }
+  return out;
 }
 
-// Can one more copy of this card join the deck d without breaking a limit?
-function rarityRoom(d, id) {
-  const k = rarityKey(cardOf(id));
-  return !k || rarityCounts(d)[k] < RARITY_LIMITS[k];
+// Why one more copy of this card can't join the deck d ("" if it can).
+function noRoomReason(d, id) {
+  const card = cardOf(id);
+  if ((d[id] || 0) >= maxCopies(card)) {
+    const max = maxCopies(card);
+    return `A ${String(card.rarity).toLowerCase()} card can be in a deck ${max === 1 ? "only once" : `at most ${max} times`}.`;
+  }
+  const k = rarityKey(card);
+  if (k && rarityCounts(d)[k] >= RARITY_LIMITS[k]) {
+    return `A deck can hold at most ${RARITY_LIMITS[k]} ${k.toLowerCase()} cards.`;
+  }
+  return "";
 }
+const rarityRoom = (d, id) => !noRoomReason(d, id);
 
 const deckCount = () => Object.values(usableDeck()).reduce((a, b) => a + b, 0);
 const ownedTotal = () => Object.values(collection).reduce((a, b) => a + b, 0);
@@ -131,8 +163,7 @@ export function deckSummary() {
   const n = deckCount();
   const bad = rarityProblems(usableDeck());
   if (n >= DECK_MIN && bad.length) {
-    return `Your deck has too many ${bad.map(b => b.rarity.toLowerCase()).join(" and ")} cards ` +
-      "(see the Deck tab): a random deck will be used until it is fixed";
+    return "Your deck breaks the rarity rules (see the Deck tab): a random deck will be used until it is fixed";
   }
   if (n >= DECK_MIN) return `Your deck: ${n} cards`;
   if (!ownedTotal()) return "No cards yet — open some boosters";
@@ -153,11 +184,8 @@ function add(id) {
   const now = usableDeck()[id] || 0;
   if (deckCount() >= DECK_MAX) { flash(`The deck is full (${DECK_MAX} cards): remove a card first.`); return; }
   if (now >= owned(id)) { flash("You don't own more copies of this card."); return; }
-  if (!rarityRoom(usableDeck(), id)) {
-    const k = rarityKey(cardOf(id));
-    flash(`A deck can hold at most ${RARITY_LIMITS[k]} ${k.toLowerCase()} cards.`);
-    return;
-  }
+  const reason = noRoomReason(usableDeck(), id);
+  if (reason) { flash(reason); return; }
   setCopies(id, now + 1);
 }
 
@@ -240,12 +268,9 @@ function cardTile(card, inDeck) {
   plus.type = "button";
   plus.className = "secondary deck-btn";
   plus.textContent = "+";
-  const noRoom = !rarityRoom(usableDeck(), String(card.id));
-  plus.disabled = inDeck >= owned(card.id) || deckCount() >= DECK_MAX || noRoom;
-  if (noRoom && inDeck < owned(card.id) && deckCount() < DECK_MAX) {
-    const k = rarityKey(card);
-    plus.title = `At most ${RARITY_LIMITS[k]} ${k.toLowerCase()} cards per deck`;
-  }
+  const noRoom = noRoomReason(usableDeck(), String(card.id));
+  plus.disabled = inDeck >= owned(card.id) || deckCount() >= DECK_MAX || !!noRoom;
+  if (noRoom && inDeck < owned(card.id)) plus.title = noRoom;
   plus.setAttribute("aria-label", `Add one ${card.name} to the deck`);
   plus.addEventListener("click", () => add(String(card.id)));
   row.append(minus, count, plus);
@@ -272,10 +297,9 @@ export function renderDeckBuilder() {
   const valid = n >= DECK_MIN && !bad.length;
   $("deck-size").className = valid ? "ok" : "short";
   const total = ownedTotal();
-  const fix = bad.map(b => `remove ${b.count - b.limit} ${b.rarity.toLowerCase()} card(s) ` +
-    `(${b.count} in the deck, at most ${b.limit} allowed)`).join(" and ");
+  const fix = bad.map(b => b.text).join("; ");
   $("deck-validity").textContent = bad.length
-    ? `Too many high-rarity cards: ${fix}. Until then a random deck is used.`
+    ? `This deck breaks the rarity rules: ${fix}. Until then a random deck is used.`
     : n >= DECK_MIN
       ? "Ready to play."
       : total < DECK_MAX
@@ -283,12 +307,13 @@ export function renderDeckBuilder() {
         : `Add ${DECK_MAX - n} more card(s): a deck needs exactly ${DECK_MAX}.`;
   $("deck-validity").classList.toggle("deck-problem", bad.length > 0);
   $("deck-play").disabled = !valid;
-  $("deck-play").title = bad.length ? "Too many rare or legendary cards"
+  $("deck-play").title = bad.length ? "The deck breaks the rarity rules"
     : n < DECK_MIN ? `The deck needs exactly ${DECK_MAX} cards` : "";
   const rc = rarityCounts(current);
+  const legendaryOnce = Object.keys(MAX_COPIES).length ? " · legendary cards: one copy each" : "";
   $("deck-composition").textContent =
     `${kinds.play} regular · ${kinds.workforce} work force · ${kinds.item} item(s) · ` +
-    Object.entries(RARITY_LIMITS).map(([k, limit]) => `${rc[k]}/${limit} ${k.toLowerCase()}`).join(" · ");
+    Object.entries(RARITY_LIMITS).map(([k, limit]) => `${rc[k]}/${limit} ${k.toLowerCase()}`).join(" · ") + legendaryOnce;
 
   const ownedCards = cards.filter(c => owned(c.id) > 0);
   if (!ownedCards.length) {
