@@ -55,11 +55,11 @@
 //   Connection: PeerJS (browser to browser; peerjs.min.js must sit next to
 //   index.html). Add ?local=1 to the address to test with two tabs instead.
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01b";
-import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-12-01b";
-import { specialFor } from "./special_cards/index.js?v=2026-12-01b";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js";
+import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-12-03d";
+import { specialFor } from "./special_cards/index.js?v=2026-12-03d";
 
-const GAME_VERSION = "2026-12-01b";
+const GAME_VERSION = "2026-12-03d";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -71,9 +71,11 @@ const ROBUSTNESS_FIELD = "robustness";
 const IMPROVE_FIELD = "improve robustness";
 const BUDGET_FIELD = "budget";
 const IMPROVE_BUDGET_FIELD = "improve budget";
+const IMPROVE_WORKFORCE_FIELD = "improve workforce";
 const PLAYS_PER_TURN = 2;     // plays per turn (a card, an item, work force on the bench, a discard)
 const BEST_KEY = "my-gacha-best-score-v1";
-const STACK_BONUS = 10;       // a stack of n cards gets +STACK_BONUS*(n-1) reach
+const STACK_BONUS = 5;        // the k-th card stacked above the first adds +STACK_BONUS*k reach
+                              // (stack of 2: +5, of 3: +5+10 = +15, of 4: +30, ...)
 const PEER_PREFIX = "physics-card-game-";  // PeerJS ids are this + the room code
 // PeerJS 1.5.4 (MIT licence): local copy first, CDN as a fallback.
 const PEERJS_URLS = ["peerjs.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"];
@@ -142,6 +144,11 @@ const baseRobustnessOf = card => {
 const hasStat = (card, field) => card[field] !== undefined && String(card[field]).trim() !== "";
 const affectsRobustness = item => hasStat(item, IMPROVE_FIELD);
 const affectsBudget = item => hasStat(item, IMPROVE_BUDGET_FIELD);
+const affectsWorkforce = item => hasStat(item, IMPROVE_WORKFORCE_FIELD);
+const improveWorkforceOf = card => {
+  const n = parseStat(card[IMPROVE_WORKFORCE_FIELD]);
+  return Number.isNaN(n) ? 0 : n;
+};
 const improveBudgetOf = card => {
   const n = parseStat(card[IMPROVE_BUDGET_FIELD]);
   return Number.isNaN(n) ? 0 : n;
@@ -296,7 +303,10 @@ function describeEffects(card) {
 // Effective stats of cards ON A BOARD (base value + items + active effect).
 const boardReach = inst => shownReach(inst.card) + effectBonus(inst, "reach");
 const boardDegree = inst => degreeOf(inst.card) + effectBonus(inst, "degree");
-const boardWorkforce = inst => workforceOf(inst.card) + effectBonus(inst, "workforce");
+// Work force of a card on a bench or a facility: its stat + effects + attached
+// "improve workforce" items (never below 0).
+const boardWorkforce = inst => Math.max(0, workforceOf(inst.card) + effectBonus(inst, "workforce") +
+  (inst.items || []).reduce((s, it) => s + improveWorkforceOf(it.card), 0));
 
 // All types of a card: its primary "type" plus any subtypes. Accepts
 // "subtypes": ["a", "b"], "subtype": "a" or "subtype": ["a", "b"].
@@ -753,10 +763,14 @@ function itemStatFor(item, inst) {
   if (!inst || inst.ruined) return null;
   if (specialFor(item)) return null;
   if (!onBench(inst) && isPlayCard(inst.card) && affectsRobustness(item)) {
-    return { label: "robustness", now: robustnessOf(inst), delta: improveOf(item) };
+    return { label: "robustness", now: robustnessOf(inst), delta: improveOf(item), destroys: true };
   }
   if ((onBench(inst) || isFacility(inst.card)) && affectsBudget(item)) {
-    return { label: "budget", now: budgetOf(inst), delta: improveBudgetOf(item) };
+    return { label: "budget", now: budgetOf(inst), delta: improveBudgetOf(item), destroys: true };
+  }
+  // "improve workforce": changes the work force a card gives (never destroys it).
+  if ((onBench(inst) || isFacility(inst.card)) && affectsWorkforce(item)) {
+    return { label: "work force", now: boardWorkforce(inst), delta: improveWorkforceOf(item), destroys: false };
   }
   return null;
 }
@@ -772,6 +786,7 @@ function canUseItemOn(item, inst) {
   const stat = itemStatFor(item, inst);
   if (!stat) return false;
   if (!Number.isFinite(stat.now)) return false;   // no budget / robustness: nothing to change
+  if (!stat.destroys) return stat.delta > 0 || stat.now > 0;   // work force: nothing to remove at 0
   if (isPermanent(item)) return true;
   return stat.now + stat.delta <= 0; // single use: must destroy
 }
@@ -800,6 +815,10 @@ function itemEffectText(item, inst, above = 0) {
   const stat = itemStatFor(item, inst);
   if (!stat) return "";
   const after = stat.now + stat.delta;
+  if (!stat.destroys) {
+    return `${stat.label} ${formatStat(stat.now)} → ${formatStat(Math.max(0, after))}` +
+      (isPermanent(item) ? "" : ownerOf(inst) === game ? " for this turn" : " during its owner's next turn");
+  }
   if (!isPermanent(item) || after <= 0) {
     if (isFacility(inst.card)) return `destroys ${inst.card.name} (the cards on it stay, but the stack is frozen)`;
     return `destroys ${inst.card.name}${above ? ` and ${above} card(s) above it` : ""}`;
@@ -824,11 +843,12 @@ function hasLegalAction(card) {
   return states().some(st => st.stacks.some(stack => canPlaceOn(card, stack)));
 }
 
-// Reach of a stack: its cards' reach + STACK_BONUS for each card above the first.
+// Reach of a stack: its cards' reach + the stack bonus (+STACK_BONUS for the
+// first card stacked, +2×STACK_BONUS for the second, ...).
 // (A facility at the bottom of a stack adds no reach and doesn't count.)
 function stackBonus(stack) {
-  const n = physicsOf(stack).length;
-  return n > 1 ? STACK_BONUS * (n - 1) : 0;
+  const k = physicsOf(stack).length - 1;          // cards above the first
+  return k > 0 ? STACK_BONUS * k * (k + 1) / 2 : 0;
 }
 function stackReach(stack) {
   return stack ? physicsOf(stack).reduce((sum, inst) => sum + boardReach(inst), 0) + stackBonus(stack) : 0;
@@ -1022,6 +1042,21 @@ function useItem(where) {
   }
 
   let message;
+  if (!stat.destroys) {
+    // Work force items: attached; a single-use one lasts one turn (see
+    // expireTemporaryItems).
+    target.items = target.items || [];
+    if (!isPermanent(item)) {
+      itemInst.data = { temporary: true, victim: st.side, placedBy: game.side, placedTurn: game.turn };
+      game.itemsUsed++;
+    }
+    target.items.push(itemInst);
+    message = `${item.name} on ${whose}${target.card.name}: work force ${formatStat(stat.now)} → ` +
+      `${formatStat(boardWorkforce(target))}${isPermanent(item) ? "" : st === game ? " for this turn" : " during their next turn"}.`;
+    if (plan.cost > 0) message += ` (${describePayment(plan)})`;
+    afterPlay(message + cardPlayed(itemInst));
+    return;
+  }
   if (isPermanent(item)) {
     target.items = target.items || [];
     target.items.push(itemInst);
@@ -1124,9 +1159,26 @@ function passTurn() {
   endTurn(game.plays ? "You ended your turn." : game.deck.length ? "You passed." : "You ended your turn.");
 }
 
+// Single-use work force items last one turn: the rest of the current turn when
+// used on your own card, your opponent's next turn when used on theirs.
+function expireTemporaryItems() {
+  const notes = [];
+  const holders = [...game.wfBoard, ...game.stacks.map(facilityOf).filter(Boolean)];
+  for (const holder of holders) {
+    for (const it of [...(holder.items || [])]) {
+      const d = it.data;
+      if (!d || !d.temporary || d.victim !== game.side) continue;
+      holder.items = holder.items.filter(x => x !== it);
+      notes.push(`${it.card.name} on ${holder.card.name} wore off`);
+    }
+  }
+  return notes.length ? ` ${notes.join("; ")}.` : "";
+}
+
 function endTurn(message) {
   selected = null;
   game.lastDrawn = null;
+  message += expireTemporaryItems();
   message += runSpecialHook("onTurnEnd", { player: game });
   message += resolveDestruction();
 
@@ -1654,7 +1706,8 @@ function renderBoard(st = game, board = $("board"), side = "me") {
       if (n > 1) {
         const t = document.createElement("span");
         t.textContent = ` ×${n} (+${stackBonus(stack)})`;
-        t.title = `Stack bonus: +${STACK_BONUS} reach per card above the first`;
+        t.title = `Stack bonus: +${STACK_BONUS} for the 1st card stacked, +${2 * STACK_BONUS} for the 2nd, ` +
+          `+${3 * STACK_BONUS} for the 3rd...`;
         info.append(t);
       }
       slotEl.append(pile, info);
@@ -1715,7 +1768,8 @@ function addBoardOverlays(cardEl, inst) {
   const statBase = isWfCard ? baseBudgetOf(inst.card) : baseRobustnessOf(inst.card);
   const statNow = isWfCard ? budgetOf(inst) : robustnessOf(inst);
   const reachDelta = isWfCard ? 0 : boardReach(inst) - shownReach(inst.card);
-  if (!items.length && statNow === statBase && !reachDelta) return;
+  const wfDelta = isWfCard ? boardWorkforce(inst) - workforceOf(inst.card) : 0;
+  if (!items.length && statNow === statBase && !reachDelta && !wfDelta) return;
 
   const strip = document.createElement("div");
   strip.className = "gc-attached";
@@ -1725,7 +1779,11 @@ function addBoardOverlays(cardEl, inst) {
     chip.src = it.card.image;
     chip.alt = it.card.name;
     const d = isWfCard ? improveBudgetOf(it.card) : itemRobustness(it);
-    chip.title = `${it.card.name} (${d >= 0 ? "+" : ""}${formatStat(d)} ${isWfCard ? "budget" : "robustness"})`;
+    const sgn = n => `${n >= 0 ? "+" : ""}${formatStat(n)}`;
+    chip.title = isWfCard && affectsWorkforce(it.card) && !affectsBudget(it.card)
+      ? `${it.card.name} (${sgn(improveWorkforceOf(it.card))} work force` +
+        `${it.data && it.data.temporary ? ", for one turn" : ""})`
+      : `${it.card.name} (${sgn(d)} ${isWfCard ? "budget" : "robustness"})`;
     chip.addEventListener("click", event => {
       if (selected === null) {
         event.stopPropagation();
@@ -1761,7 +1819,16 @@ function addBoardOverlays(cardEl, inst) {
     r.title = `Reach ${formatStat(shownReach(inst.card))} → ${formatStat(boardReach(inst))}`;
     strip.append(r);
   }
-  if (items.some(it => !specialFor(it.base || it.card)) || now !== base) {
+  if (wfDelta) {
+    const w = document.createElement("span");
+    w.className = "gc-rob workforce " + (wfDelta > 0 ? "up" : "down");
+    w.textContent = "⚒" + formatStat(boardWorkforce(inst));
+    w.title = `Work force ${formatStat(workforceOf(inst.card))} → ${formatStat(boardWorkforce(inst))}`;
+    strip.append(w);
+  }
+  const changesStat = it => !specialFor(it.base || it.card) &&
+    (isWf ? affectsBudget(it.card) : affectsRobustness(it.card));
+  if (items.some(changesStat) || now !== base) {
     const rob = document.createElement("span");
     rob.className = "gc-rob " + (isWf ? "budget " : "") + (now > base ? "up" : now < base ? "down" : "");
     rob.textContent = formatStat(now);
@@ -1915,6 +1982,8 @@ function renderSelectionBar() {
     const sign = n => (n >= 0 ? "+" : "") + formatStat(n);
     if (affectsRobustness(card)) effects.push(`robustness ${sign(improveOf(card))}`);
     if (affectsBudget(card)) effects.push(`budget ${sign(improveBudgetOf(card))}`);
+    if (affectsWorkforce(card)) effects.push(`work force ${sign(improveWorkforceOf(card))}` +
+      (isPermanent(card) ? "" : " for one turn"));
     const spc = specialFor(card);
     if (spc && typeof spc.describe === "function") effects.push(spc.describe(card));
     text = `${card.name} — item · ${isPermanent(card) ? "permanent" : "single use"}` +

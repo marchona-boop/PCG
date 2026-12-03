@@ -2,7 +2,7 @@
 // collection. The deck is saved in this browser and used by solo and online
 // games (game.js calls deckForGame()).
 
-import { cards, typeInfo, collection, openCardInspection } from "./script.js?v=2026-12-01c";
+import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 
 // ---- Tunable settings -------------------------------------------------------
 // A deck has exactly DECK_SIZE cards (set DECK_MIN lower to allow smaller decks).
@@ -224,8 +224,12 @@ function clearDeck() {
 let flashTimer = null;
 function flash(text) {
   $("deck-message").textContent = text;
+  $("deck-pill-message").textContent = text;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { $("deck-message").textContent = ""; }, 2500);
+  flashTimer = setTimeout(() => {
+    $("deck-message").textContent = "";
+    $("deck-pill-message").textContent = "";
+  }, 2500);
 }
 
 // ---- rendering ----
@@ -296,6 +300,8 @@ export function renderDeckBuilder() {
   const bad = rarityProblems(current);
   const valid = n >= DECK_MIN && !bad.length;
   $("deck-size").className = valid ? "ok" : "short";
+  $("deck-pill-count").textContent = `${n} / ${DECK_MAX}`;
+  $("deck-pill-count").className = valid ? "ok" : "short";
   const total = ownedTotal();
   const fix = bad.map(b => b.text).join("; ");
   $("deck-validity").textContent = bad.length
@@ -363,3 +369,16 @@ export function renderDeckBuilder() {
 $("deck-autofill").addEventListener("click", autofill);
 $("deck-clear").addEventListener("click", clearDeck);
 renderDeckBuilder();
+
+// The small pinned counter only shows once the deck header has scrolled away.
+{
+  const header = document.querySelector("#deck-view .deck-header");
+  const pill = document.querySelector("#deck-view .deck-pill");
+  if (header && pill && "IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => {
+      pill.classList.toggle("shown", !entry.isIntersecting);
+    }).observe(header);
+  } else if (pill) {
+    pill.classList.add("shown");
+  }
+}

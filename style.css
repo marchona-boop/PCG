@@ -1338,9 +1338,6 @@ body.playing .view-tabs .tab { padding: 6px 14px; }
 /* ===================== Deck builder ===================== */
 #deck-view { margin-top: 12px; }
 .deck-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1862,3 +1859,31 @@ body.playing header.has-orbit { padding: 16px 16px 14px; }
 .choice-option span { font-size: 0.82rem; color: var(--muted); }
 .choice-option:disabled { opacity: 0.5; cursor: not-allowed; }
 .choice-cancel { align-self: center; }
+
+/* Small pinned counter while scrolling through the deck builder */
+.deck-pill {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 0 8px -34px auto;     /* floats at the right, takes no room */
+  padding: 4px 12px;
+  background: #0f1a2cf2;
+  border: 1px solid #30425d;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.deck-pill span { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.deck-pill strong { font-size: 1rem; }
+.deck-pill strong.ok { color: #a7f3c4; }
+.deck-pill strong.short { color: #ffd38a; }
+.deck-pill em { font-style: normal; font-size: 0.78rem; color: #ffd38a; }
+.deck-pill em:empty { display: none; }
+.deck-pill { opacity: 0; transition: opacity 0.2s; }
+.deck-pill.shown { opacity: 1; }

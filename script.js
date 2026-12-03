@@ -567,6 +567,7 @@ function setupTitleOrbit() {
   const header = document.querySelector("header");
   const title = header && header.querySelector("h1");
   if (!title) return;
+  if (header.querySelector(".title-orbit")) return;   // already running (never draw it twice)
   const sources = Object.entries(typeInfo)
     .filter(([key, info]) => key !== "item" && key !== "workforce" && info.logo)
     .map(([, info]) => info.logo);

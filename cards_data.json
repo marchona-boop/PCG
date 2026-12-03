@@ -475,9 +475,10 @@
     "name": "paper jam",
     "type": "item",
     "rarity": "Common",
-    "weight": 40,
     "image": "cards/phys_card_game-figure40.png",
-    "description": "attached to a card, work force -10" },
+    "description": "attached to a card, work force -5",
+    "permanent": "true",
+    "improve workforce": "-5"},
 
   { "id": "042",
     "name": "coffee machine",
