@@ -19,7 +19,7 @@
 // ---- Tunable settings -------------------------------------------------------
 // Text that, found in the name of a card put into play, counts as publishing
 // (case-insensitive: "paper" matches "Nature paper" or "White Paper").
-const RELEASE_NAMES = ["paper", "article", "preprint", "publication"];
+const RELEASE_NAMES = ["paper", "article", "preprint", "publication", "journal", "review", "jhep", "JHEP", "PRL", "PRD", "letter"];
 const TURNS = 3;
 // -----------------------------------------------------------------------------
 

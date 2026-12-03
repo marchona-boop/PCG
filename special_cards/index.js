@@ -43,7 +43,7 @@
 // item.data is a small object saved with the card (also sent to the
 // opponent in online games): use it for counters and the like.
 
-import publishOrPerish from "./publish-or-perish.js?v=2026-12-01b";
+import publishOrPerish from "./publish-or-perish.js?v=2026-12-03d";
 import skipTurn from "./skip-turn.js";
 import draw3cards from "./draw3cards.js";
 import spy from "./spy.js";
