@@ -1887,3 +1887,31 @@ body.playing header.has-orbit { padding: 16px 16px 14px; }
 .deck-pill em:empty { display: none; }
 .deck-pill { opacity: 0; transition: opacity 0.2s; }
 .deck-pill.shown { opacity: 1; }
+
+/* ---- Several decks ---- */
+.deck-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 0 8px; }
+.deck-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  border: 1px solid #30425d; background: #0f1a2c; color: var(--text);
+  font: inherit; font-size: 0.9rem; cursor: pointer;
+}
+.deck-tab:hover { border-color: var(--accent); }
+.deck-tab.active { background: #1b3354; border-color: var(--accent); font-weight: 700; }
+.deck-tab-count { font-size: 0.75rem; color: #ffd38a; font-variant-numeric: tabular-nums; }
+.deck-tab.valid .deck-tab-count { color: #a7f3c4; }
+.deck-tab-name { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-tab-new { border-style: dashed; color: var(--accent); }
+.deck-tab-new:disabled { opacity: 0.5; cursor: not-allowed; }
+.deck-manage { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 0 0 10px; }
+.deck-name-box { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); }
+.deck-name-box input {
+  width: 12em; padding: 5px 9px; border-radius: 8px; border: 1px solid #3b4967;
+  background: #0b1322; color: var(--text); font: inherit; font-size: 0.95rem; font-weight: 650;
+}
+.deck-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; }
+.deck-line label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.deck-line select {
+  padding: 3px 8px; border-radius: 8px; border: 1px solid #3b4967;
+  background: #0b1322; color: var(--text); font: inherit; font-size: 0.85rem; max-width: 14em;
+}

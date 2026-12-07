@@ -56,10 +56,10 @@
 //   index.html). Add ?local=1 to the address to test with two tabs instead.
 
 import { cards, typeInfo, collection, openCardInspection } from "./script.js";
-import { deckForGame, deckSummary, renderDeckBuilder } from "./deck.js?v=2026-12-03d";
-import { specialFor } from "./special_cards/index.js?v=2026-12-03d";
+import { deckForGame, renderPlayDeckLine, renderDeckBuilder } from "./deck.js?v=2026-12-07";
+import { specialFor } from "./special_cards/index.js?v=2026-12-07";
 
-const GAME_VERSION = "2026-12-03d";
+const GAME_VERSION = "2026-12-07";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -2627,7 +2627,7 @@ function showView(id) {
   if (!views.includes(id)) id = "booster-view";
   document.body.classList.toggle("playing", id === "play-view" || id === "deck-view");
   if (id === "deck-view") renderDeckBuilder();
-  if (id === "play-view") $("deck-line-text").textContent = deckSummary();
+  if (id === "play-view") renderPlayDeckLine();
   for (const v of views) $(v).hidden = v !== id;
   document.querySelectorAll(".view-tabs .tab").forEach(tab => {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === id));

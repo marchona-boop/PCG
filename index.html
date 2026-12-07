@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Physics' Card Game — Card Collection</title>
 
-<link rel="stylesheet" href="style.css?v=2026-12-03d">
+<link rel="stylesheet" href="style.css?v=2026-12-07">
 
 </head>
 <body>
@@ -61,6 +61,14 @@
     <div class="deck-pill" aria-hidden="true">
       <span>Deck</span><strong id="deck-pill-count">0 / 20</strong>
       <em id="deck-pill-message"></em>
+    </div>
+    <div id="deck-tabs" class="deck-tabs" aria-label="Your decks"></div>
+    <div class="deck-manage">
+      <label class="deck-name-box">Name
+        <input id="deck-name" type="text" maxlength="30" aria-label="Name of this deck">
+      </label>
+      <button id="deck-duplicate" type="button" class="secondary">Duplicate</button>
+      <button id="deck-delete" type="button" class="secondary">Delete deck</button>
     </div>
     <div class="deck-header">
       <div class="deck-size-box"><span>Deck</span><strong id="deck-size">0 / 20</strong></div>
@@ -118,9 +126,6 @@
         Finally, physics cards can be played directly on the player's board (if the player possesses enough workforce) but also on top of another, already placed physics card. For one physics card to be allowed to be stacked on top of another, they must shard a common branch, represented by the logos on their left strip, and the top card must have a stricly lower degree stat, indicated on the top left corner. Piling cards on top of another triggers bonuses when certain cards share the same stack and enables to save space on the board for other physic cards. Each stack also gets a reach bonus that grows with its height: +5 for the first card stacked, +10 for the second, +15 for the third, and so on (a stack of 3 cards gets +15 in total, a stack of 4 gets +30). However, when a physics card is discarded, due to its robustness dropping to 0, all the cards that are stacked onto it are also destroyed. One shall therefore try to put their most robust cards at the bottom of a stack. Note also that once a card is played, it cannot be moved anymore, except if it is destroy. One should thus be careful when playing cards with a low degree or a weak robustness directly on the board.
       </p>
       <p class="play-intro">
-        Some workforce cards are facilities: instead of going on the bench, a facility is built next to the board and creates a new slot for physics cards, in addition to the standard ones. Any physics card can be put on a facility, and the next ones follow the usual stacking rules. The workforce of a facility can only be used to pay for the cards stacked on it. A facility has no reach and does not count in the stack bonus. If its budget drops to 0 or below, the facility is destroyed: the cards on it stay, but no new card can be put on that stack.
-      </p>
-      <p class="play-intro">
         A deck has 20 cards, with at most 5 legendary cards (all different) and 10 rare cards. Every week, a physics category is drawn at random: during that week, all the cards of this category (as main type or subtype) get +5 reach.
       </p>
       <p class="play-intro">
@@ -153,7 +158,11 @@
       </div>
     </details>
     <p id="weekly-bonus" class="weekly-bonus" hidden></p>
-    <p class="deck-line"><span id="deck-line-text"></span> · <a href="#deck" id="deck-edit-link">edit deck</a></p>
+    <p class="deck-line">
+      <label for="deck-select">Deck</label>
+      <select id="deck-select" aria-label="Deck to play with"></select>
+      <span id="deck-line-text"></span> · <a href="#deck" id="deck-edit-link">edit decks</a>
+    </p>
 
     <div class="game-hud" aria-live="polite">
       <div><span>Score</span><strong id="hud-score">0</strong></div>
@@ -247,7 +256,7 @@
 
 <!-- game.js is the only entry point: it imports deck.js and script.js, so each
      module is loaded exactly once even right after an update of the site. -->
-<script type="module" src="game.js?v=2026-12-03d"></script>
+<script type="module" src="game.js?v=2026-12-07"></script>
 
 </body>
 </html>

@@ -1,6 +1,6 @@
-// Deck builder: each player picks the cards of their deck from their own
-// collection. The deck is saved in this browser and used by solo and online
-// games (game.js calls deckForGame()).
+// Deck builder: each player picks the cards of their decks from their own
+// collection. Several decks can be saved in this browser; the selected one is
+// used by solo and online games (game.js calls deckForGame()).
 
 import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 
@@ -8,7 +8,9 @@ import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 // A deck has exactly DECK_SIZE cards (set DECK_MIN lower to allow smaller decks).
 export const DECK_MAX = 20;
 export const DECK_MIN = DECK_MAX;
-const DECK_KEY = "my-gacha-deck-v1";
+const DECKS_KEY = "my-gacha-decks-v1";
+const OLD_DECK_KEY = "my-gacha-deck-v1";      // single deck of older versions (imported once)
+export const MAX_DECKS = 12;
 // At most this many cards of each rarity in a deck (rarities not listed: no limit).
 export const RARITY_LIMITS = { Legendary: 5, Rare: 10 };
 // At most this many copies of a same card of these rarities.
@@ -29,34 +31,113 @@ function saveFolded() {
   try { localStorage.setItem(DECK_FOLD_KEY, JSON.stringify([...folded])); } catch { /* ignore */ }
 }
 
-// deck = { cardId: number of copies }
-let deck = loadDeck();
+// store = { active: deck id, decks: [{ id, name, cards: { cardId: copies } }] }
+// deck = the cards of the selected deck (the one being edited and played).
+let store = loadStore();
+let deck = activeDeck().cards;
 
-function loadDeck() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(DECK_KEY) || "{}");
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-    const clean = {};
-    for (const [id, n] of Object.entries(saved)) {
-      if (Number.isSafeInteger(n) && n > 0) clean[id] = n;
-    }
-    return clean;
-  } catch {
-    return {};
+function cleanCards(saved) {
+  const clean = {};
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return clean;
+  for (const [id, n] of Object.entries(saved)) {
+    if (Number.isSafeInteger(n) && n > 0) clean[id] = n;
   }
+  return clean;
+}
+
+function newDeckId() {
+  return "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function loadStore() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(DECKS_KEY) || "null"); } catch { /* ignore */ }
+  const decks = saved && Array.isArray(saved.decks)
+    ? saved.decks
+      .filter(d => d && typeof d === "object")
+      .map((d, i) => ({ id: String(d.id || newDeckId()), name: String(d.name || `Deck ${i + 1}`).slice(0, 30), cards: cleanCards(d.cards) }))
+    : [];
+  if (!decks.length) {
+    // First time: import the single deck of older versions.
+    let old = {};
+    try { old = cleanCards(JSON.parse(localStorage.getItem(OLD_DECK_KEY) || "{}")); } catch { /* ignore */ }
+    decks.push({ id: newDeckId(), name: "Deck 1", cards: old });
+  }
+  const active = saved && decks.some(d => d.id === saved.active) ? saved.active : decks[0].id;
+  return { active, decks };
+}
+
+function activeDeck() {
+  return store.decks.find(d => d.id === store.active) || store.decks[0];
 }
 
 function saveDeck() {
-  try { localStorage.setItem(DECK_KEY, JSON.stringify(deck)); } catch { /* ignore */ }
+  activeDeck().cards = deck;
+  try { localStorage.setItem(DECKS_KEY, JSON.stringify(store)); } catch { /* ignore */ }
+}
+
+// ---- several decks ----
+export function deckList() {
+  return store.decks.map(d => ({ id: d.id, name: d.name, active: d.id === store.active, ...deckStatus(d.cards) }));
+}
+
+export function selectDeck(id) {
+  if (!store.decks.some(d => d.id === id)) return;
+  store.active = id;
+  deck = activeDeck().cards;
+  saveDeck();
+  renderDeckBuilder();
+  renderPlayDeckLine();
+}
+
+function newDeck(copyFrom = null) {
+  if (store.decks.length >= MAX_DECKS) { flash(`You can keep at most ${MAX_DECKS} decks: delete one first.`); return; }
+  const names = new Set(store.decks.map(d => d.name));
+  let name;
+  if (copyFrom) {
+    name = `${copyFrom.name} (copy)`.slice(0, 30);
+  } else {
+    let i = store.decks.length + 1;
+    while (names.has(`Deck ${i}`)) i++;
+    name = `Deck ${i}`;
+  }
+  const d = { id: newDeckId(), name, cards: copyFrom ? { ...copyFrom.cards } : {} };
+  store.decks.push(d);
+  selectDeck(d.id);
+  if (!copyFrom) $("deck-name").select();
+}
+
+function deleteDeck() {
+  const d = activeDeck();
+  if (store.decks.length <= 1) {
+    if (Object.keys(d.cards).length && !confirm(`Empty “${d.name}”? (It is your only deck.)`)) return;
+    deck = {};
+    saveDeck();
+    renderDeckBuilder();
+    renderPlayDeckLine();
+    return;
+  }
+  if (!confirm(`Delete the deck “${d.name}”?`)) return;
+  const i = store.decks.indexOf(d);
+  store.decks.splice(i, 1);
+  selectDeck(store.decks[Math.max(0, i - 1)].id);
+}
+
+function renameDeck(name) {
+  const d = activeDeck();
+  d.name = String(name).trim().slice(0, 30) || d.name;
+  saveDeck();
+  renderDeckTabs();
+  renderPlayDeckLine();
 }
 
 const owned = id => collection[id] || 0;
 
 // Copies of each card actually usable: a card you own twice can be in the deck
 // at most twice (the saved deck is trimmed, e.g. after a collection reset).
-function usableDeck() {
+function usableDeck(d = deck) {
   const out = {};
-  for (const [id, n] of Object.entries(deck)) {
+  for (const [id, n] of Object.entries(d)) {
     const k = Math.min(n, owned(id));
     if (k > 0) out[id] = k;
   }
@@ -124,6 +205,13 @@ function noRoomReason(d, id) {
 const rarityRoom = (d, id) => !noRoomReason(d, id);
 
 const deckCount = () => Object.values(usableDeck()).reduce((a, b) => a + b, 0);
+
+// { count, valid } of a deck's cards (as usable with your collection).
+function deckStatus(cardsOfDeck) {
+  const u = usableDeck(cardsOfDeck);
+  const count = Object.values(u).reduce((a, b) => a + b, 0);
+  return { count, valid: count >= DECK_MIN && !rarityProblems(u).length };
+}
 const ownedTotal = () => Object.values(collection).reduce((a, b) => a + b, 0);
 
 function shuffle(array) {
@@ -163,13 +251,13 @@ export function deckSummary() {
   const n = deckCount();
   const bad = rarityProblems(usableDeck());
   if (n >= DECK_MIN && bad.length) {
-    return "Your deck breaks the rarity rules (see the Deck tab): a random deck will be used until it is fixed";
+    return "breaks the rarity rules (see the Deck tab): a random deck will be used until it is fixed";
   }
-  if (n >= DECK_MIN) return `Your deck: ${n} cards`;
-  if (!ownedTotal()) return "No cards yet — open some boosters";
+  if (n >= DECK_MIN) return `${n} cards, ready`;
+  if (!ownedTotal()) return "no cards yet — open some boosters";
   return n
-    ? `Your deck has ${n}/${DECK_MAX} cards: a random deck will be used until it is complete`
-    : "No deck built yet: a random deck from your collection will be used";
+    ? `${n}/${DECK_MAX} cards: a random deck will be used until it is complete`
+    : "empty: a random deck from your collection will be used";
 }
 
 // ---- editing ----
@@ -215,7 +303,7 @@ function autofill() {
 }
 
 function clearDeck() {
-  if (deckCount() && !confirm("Remove all cards from your deck?")) return;
+  if (deckCount() && !confirm(`Remove all cards from “${activeDeck().name}”?`)) return;
   deck = {};
   saveDeck();
   renderDeckBuilder();
@@ -283,7 +371,57 @@ function cardTile(card, inDeck) {
   return el;
 }
 
+// Deck tabs at the top of the Deck view.
+function renderDeckTabs() {
+  const box = $("deck-tabs");
+  if (!box) return;
+  box.replaceChildren(...store.decks.map(d => {
+    const st = deckStatus(d.cards);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "deck-tab" + (d.id === store.active ? " active" : "") + (st.valid ? " valid" : "");
+    b.setAttribute("aria-pressed", String(d.id === store.active));
+    const name = document.createElement("span");
+    name.className = "deck-tab-name";
+    name.textContent = d.name;
+    const count = document.createElement("span");
+    count.className = "deck-tab-count";
+    count.textContent = st.valid ? "✓" : `${st.count}/${DECK_MAX}`;
+    b.title = st.valid ? "Ready to play" : `${st.count}/${DECK_MAX} cards — not ready yet`;
+    b.append(name, count);
+    b.addEventListener("click", () => selectDeck(d.id));
+    return b;
+  }));
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "deck-tab deck-tab-new";
+  add.textContent = "+ New deck";
+  add.disabled = store.decks.length >= MAX_DECKS;
+  add.addEventListener("click", () => newDeck());
+  box.append(add);
+  const name = $("deck-name");
+  if (name && document.activeElement !== name) name.value = activeDeck().name;
+  $("deck-delete").textContent = store.decks.length > 1 ? "Delete deck" : "Empty deck";
+  $("deck-duplicate").disabled = store.decks.length >= MAX_DECKS;
+}
+
+// Deck chooser on the Play tab.
+export function renderPlayDeckLine() {
+  const sel = $("deck-select");
+  if (!sel) return;
+  sel.replaceChildren(...store.decks.map(d => {
+    const o = document.createElement("option");
+    const st = deckStatus(d.cards);
+    o.value = d.id;
+    o.textContent = `${d.name}${st.valid ? "" : ` (${st.count}/${DECK_MAX})`}`;
+    o.selected = d.id === store.active;
+    return o;
+  }));
+  $("deck-line-text").textContent = deckSummary();
+}
+
 export function renderDeckBuilder() {
+  renderDeckTabs();
   const area = $("deck-cards");
   if (!area) return;
   area.replaceChildren();
@@ -367,8 +505,14 @@ export function renderDeckBuilder() {
 
 // ---- wiring ----
 $("deck-autofill").addEventListener("click", autofill);
+$("deck-name").addEventListener("input", e => renameDeck(e.target.value));
+$("deck-name").addEventListener("change", e => { renameDeck(e.target.value); e.target.value = activeDeck().name; });
+$("deck-duplicate").addEventListener("click", () => newDeck(activeDeck()));
+$("deck-delete").addEventListener("click", deleteDeck);
+$("deck-select").addEventListener("change", e => selectDeck(e.target.value));
 $("deck-clear").addEventListener("click", clearDeck);
 renderDeckBuilder();
+renderPlayDeckLine();
 
 // The small pinned counter only shows once the deck header has scrolled away.
 {
