@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Physics' Card Game — Card Collection</title>
 
-<link rel="stylesheet" href="style.css?v=2026-12-07">
+<link rel="stylesheet" href="style.css?v=2026-12-11eb">
 
 </head>
 <body>
@@ -26,12 +26,18 @@
   <section aria-labelledby="summon-title">
     <h2 id="summon-title" style="text-align:center">Open a booster</h2>
     <p style="text-align:center;color:var(--muted)">
-      Each booster contains three cards.
+      Each booster contains three cards. You get one free booster a day, plus one for each online game you win.
     </p>
     <div class="controls">
       <button id="draw">Open booster</button>
       <button id="reset" class="secondary">Reset collection</button>
     </div>
+    <p id="lottery-info" class="lottery-info"></p>
+    <form id="code-form" class="code-form" autocomplete="off">
+      <input id="code-input" type="text" maxlength="40" placeholder="Have a code?" aria-label="Code">
+      <button type="submit" class="secondary">Redeem</button>
+    </form>
+    <p id="code-message" class="code-message" role="status" aria-live="polite"></p>
     <p id="status" role="status" aria-live="polite"></p>
 
     <h3 id="choices-title" hidden>Choose your next card</h3>
@@ -256,7 +262,7 @@
 
 <!-- game.js is the only entry point: it imports deck.js and script.js, so each
      module is loaded exactly once even right after an update of the site. -->
-<script type="module" src="game.js?v=2026-12-07"></script>
+<script type="module" src="game.js?v=2026-12-11eb"></script>
 
 </body>
 </html>

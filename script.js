@@ -117,8 +117,8 @@ function weightOf(card) {
 
 // Weighted random selection. Each draw is independent,
 // so duplicate cards can appear in the same pack.
-function pickCard() {
-  const eligible = cards.filter(c => weightOf(c) > 0);
+function pickCard(pool = cards) {
+  const eligible = pool.filter(c => weightOf(c) > 0);
 
   const total = eligible.reduce((sum, c) => sum + weightOf(c), 0);
   if (!total) throw new Error("No cards have a positive weight.");
@@ -401,18 +401,200 @@ let selectionStep = 0;
 let selectionSession = 0;
 let chosenCards = [];
 
+// ---- Lottery credits --------------------------------------------------------
+// One free booster per day (local date), plus one bonus booster per online win.
+// A started booster is remembered ("pending") so a reload can't lose or redo it.
+// Note: like the collection, this is only saved in this browser.
+const LOTTERY_KEY = "my-gacha-lottery-v1";
+const FREE_PER_DAY = 1;
+const today = () => new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local time
+
+function loadLottery() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LOTTERY_KEY) || "{}") || {};
+    return {
+      day: typeof o.day === "string" ? o.day : "",
+      freeUsed: Number.isSafeInteger(o.freeUsed) ? o.freeUsed : 0,
+      bonus: Number.isSafeInteger(o.bonus) && o.bonus > 0 ? o.bonus : 0,
+      pending: Number.isSafeInteger(o.pending) && o.pending > 0 ? Math.min(o.pending, 3) : 0,
+      codes: Array.isArray(o.codes) ? o.codes.map(String) : []
+    };
+  } catch {
+    return { day: "", freeUsed: 0, bonus: 0, pending: 0, codes: [] };
+  }
+}
+let lottery = loadLottery();
+function saveLottery() {
+  try { localStorage.setItem(LOTTERY_KEY, JSON.stringify(lottery)); } catch { /* ignore */ }
+}
+function freeLeft() {
+  if (lottery.day !== today()) { lottery.day = today(); lottery.freeUsed = 0; }
+  return Math.max(0, FREE_PER_DAY - lottery.freeUsed);
+}
+const boostersLeft = () => freeLeft() + lottery.bonus;
+
+// Spend one booster (the free one first). Returns false if none is left.
+function spendBooster() {
+  if (freeLeft() > 0) lottery.freeUsed++;
+  else if (lottery.bonus > 0) lottery.bonus--;
+  else return false;
+  saveLottery();
+  return true;
+}
+
+// Called by the game after an online win.
+export function grantBoosters(n = 1) {
+  lottery.bonus += Math.max(0, n | 0);
+  saveLottery();
+  renderLottery();
+}
+
+function timeToMidnight() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const min = Math.max(1, Math.ceil((next - now) / 60000));
+  return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min` : `${min} min`;
+}
+
+function renderLottery() {
+  const btn = $("draw");
+  const info = $("lottery-info");
+  if (!btn || !info) return;
+  const busy = selectionStep > 0;
+  if (lottery.pending > 0 && !busy) {
+    btn.disabled = false;
+    btn.textContent = `Continue your booster (${lottery.pending} card${lottery.pending > 1 ? "s" : ""} left)`;
+  } else {
+    btn.textContent = "Open booster";
+    btn.disabled = busy || boostersLeft() <= 0;
+  }
+  if (lottery.pending > 0 && !busy) {
+    info.textContent = "You have a booster in progress: finish choosing its cards.";
+    return;
+  }
+  const free = freeLeft(), bonus = lottery.bonus;
+  const parts = [];
+  if (free) parts.push("your free booster of the day is ready");
+  if (bonus) parts.push(`${bonus} bonus booster${bonus > 1 ? "s" : ""} won in online games`);
+  info.textContent = parts.length
+    ? parts.join(" · ").replace(/^./, c => c.toUpperCase()) + "."
+    : `No booster left today: next free booster in ${timeToMidnight()}. Win an online game to earn one more!`;
+}
+setInterval(renderLottery, 30000);
+
+// ---- Codes (the list is in codes.js) ------------------------------------------
+// Each code can be used once per browser.
+const totalOwned = () => Object.values(collection).reduce((a, b) => a + b, 0);
+const normKey = t => String(t ?? "").toLowerCase().replace(/[\s_&-]+/g, "");
+
+// Main type and subtypes of a card, as type keys ("thermo", ...).
+function cardTypeKeys(card) {
+  const out = new Set([normKey(card.type)]);
+  for (const key of Object.keys(card)) {
+    if (!/^sub[\s_-]?types?$/i.test(key.trim())) continue;
+    const v = card[key];
+    for (const t of Array.isArray(v) ? v : v == null ? [] : String(v).split(/[,;]/)) out.add(normKey(t));
+  }
+  return out;
+}
+// "thermo" or "Thermodynamics" -> "thermo"
+function typeKey(t) {
+  const n = normKey(t);
+  const k = Object.keys(typeInfo).find(k => normKey(k) === n || normKey(typeInfo[k].name) === n);
+  return k ? normKey(k) : n;
+}
+const asList = v => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]);
+
+// The codes are in codes.js (a normal module, like the other files).
+async function loadCodes() {
+  const mod = await import("./codes.js");
+  return (Array.isArray(mod.default) ? mod.default : []).filter(c => c && c.password);
+}
+
+async function redeemCode(raw) {
+  const code = String(raw || "").trim().toLowerCase();
+  const msg = $("code-message");
+  if (!code) return;
+  let list;
+  try {
+    list = await loadCodes();
+  } catch (err) {
+    console.error(err);
+    msg.textContent = `The codes couldn't be loaded: ${err.message}`;
+    return;
+  }
+  const def = list.find(c => String(c.password).trim().toLowerCase() === code);
+  if (!def) { msg.textContent = "Unknown code."; return; }
+  if (lottery.codes.includes(code)) { msg.textContent = "You have already used this code."; return; }
+
+  let got = [];
+  let title = "Your new cards";
+  if (def.kind === "single") {
+    const card = cards.find(c => String(c.id) === String(def.id)) ||
+      cards.find(c => Number(c.id) === Number(def.id) && !Number.isNaN(Number(def.id)));   // 19 = "019"
+    if (!card) { msg.textContent = `This code points to card "${def.id}", which doesn't exist.`; return; }
+    got = [card];
+    title = `You unlocked ${card.name}!`;
+  } else {
+    const opts = def.options || {};
+    if (Number.isFinite(opts.onlyIfFewerThan) && totalOwned() >= opts.onlyIfFewerThan) {
+      msg.textContent = `This code is only for players with fewer than ${opts.onlyIfFewerThan} cards.`;
+      return;
+    }
+    const types = asList(def.types).map(typeKey);
+    const rarities = asList(def.rarities).map(r => String(r).trim().toLowerCase());
+    const pool = cards.filter(c =>
+      (!types.length || types.some(t => cardTypeKeys(c).has(t))) &&
+      (!rarities.length || rarities.includes(String(c.rarity || "").trim().toLowerCase())) &&
+      weightOf(c) > 0);
+    if (!pool.length) { msg.textContent = "No card matches this code."; return; }
+    const n = Math.max(0, Math.min(100, Math.floor(Number(def.number) || 0)));
+    got = Array.from({ length: n }, () => pickCard(pool));
+    title = n === 1 ? "Your new card" : `Your ${n} new cards`;
+  }
+
+  for (const card of got) collection[card.id] = (collection[card.id] || 0) + 1;
+  if (!saveCollection()) return;
+  lottery.codes.push(code);
+  saveLottery();
+  renderCollection();
+  $("code-input").value = "";
+  msg.textContent = `Code accepted: ${got.length === 1 ? got[0].name + " was" : got.length + " new cards were"} added to your collection.`;
+  // Show them in the "new cards" area.
+  $("results").replaceChildren();
+  $("choices-title").hidden = true;
+  $("chosen-title").hidden = false;
+  $("chosen-title").textContent = title;
+  const area = $("chosen-cards");
+  area.replaceChildren();
+  got.forEach((card, i) => {
+    const el = makeCardElement(card, collection[card.id]);
+    el.classList.add("reveal");
+    el.style.animationDelay = `${Math.min(i, 30) * 60}ms`;
+    area.append(el);
+  });
+}
+
 
 function startBoosterSelection() {
+  if (selectionStep > 0) return;
+  if (lottery.pending <= 0) {
+    if (!spendBooster()) { renderLottery(); return; }
+    lottery.pending = 3;
+    saveLottery();
+  }
   const session = ++selectionSession;
 
-  selectionStep = 1;
+  selectionStep = 4 - lottery.pending;
   chosenCards = [];
+  $("chosen-title").textContent = "Your new cards";
 
   $("chosen-cards").replaceChildren();
   $("chosen-title").hidden = true;
   $("choices-title").hidden = false;
 
   $("draw").disabled = true;
+  renderLottery();
 
   showMysteryChoices(session);
 }
@@ -489,6 +671,8 @@ function chooseMysteryCard(card, session) {
 
   collection[card.id] = (collection[card.id] || 0) + 1;
   saveCollection();
+  lottery.pending = Math.max(0, 3 - selectionStep);
+  saveLottery();
   renderCollection();
 
   const chosenArea = $("chosen-cards");
@@ -519,7 +703,8 @@ function chooseMysteryCard(card, session) {
     }, 700);
   } else {
     $("choices-title").hidden = true;
-    $("draw").disabled = false;
+    selectionStep = 0;
+    renderLottery();
 
     $("status").textContent =
       "Booster opened.";
@@ -528,6 +713,10 @@ function chooseMysteryCard(card, session) {
 
 
 $("draw").addEventListener("click", startBoosterSelection);
+$("code-form").addEventListener("submit", event => {
+  event.preventDefault();
+  redeemCode($("code-input").value);
+});
 
 function foldAll(fold) {
   document.querySelectorAll("#collection .collection-type").forEach(d => { d.open = !fold; });
@@ -540,7 +729,9 @@ $("reset").addEventListener("click", () => {
 
   selectionSession++;
   selectionStep = 0;
-  $("draw").disabled = false;
+  lottery.pending = 0;
+  saveLottery();
+  renderLottery();
 
   collection = {};
   saveCollection();
@@ -555,6 +746,7 @@ $("reset").addEventListener("click", () => {
 });
 
 renderCollection();
+renderLottery();
 
 // ---- Physics logos orbiting the title ------------------------------------------
 // The logos of the physics types (not items / work force) move along an

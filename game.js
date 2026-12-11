@@ -56,10 +56,12 @@
 //   index.html). Add ?local=1 to the address to test with two tabs instead.
 
 import { cards, typeInfo, collection, openCardInspection } from "./script.js";
-import { deckForGame, renderPlayDeckLine, renderDeckBuilder } from "./deck.js?v=2026-12-07";
-import { specialFor } from "./special_cards/index.js?v=2026-12-07";
+// (namespace import: still loads if the browser has an older script.js cached)
+import * as mainScript from "./script.js";
+import { deckForGame, renderPlayDeckLine, renderDeckBuilder } from "./deck.js?v=2026-12-11eb";
+import { specialFor } from "./special_cards/index.js?v=2026-12-11eb";
 
-const GAME_VERSION = "2026-12-07";
+const GAME_VERSION = "2026-12-11e";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -2147,9 +2149,52 @@ function recordMatch() {
   saveHIndex();
   renderHIndex();
   const after = myH();
-  return after !== before
+  let bonus = "";
+  if (margin > 0) {
+    if (typeof mainScript.grantBoosters === "function") mainScript.grantBoosters(1);
+    bonus = " You won a bonus booster (Boosters tab)!";
+  }
+  if (after > before) celebrateH(before, after);
+  return (after !== before
     ? ` Your h± index: ${before} → ${after}!`
-    : ` Your h± index: ${after} (${nextHText(hindex.wins)}).`;
+    : ` Your h± index: ${after} (${nextHText(hindex.wins)}).`) + bonus;
+}
+
+// Small celebration when your h± index goes up.
+function celebrateH(before, after) {
+  document.querySelectorAll(".h-celebrate").forEach(el => el.remove());
+  const box = document.createElement("div");
+  box.className = "h-celebrate";
+  box.setAttribute("role", "status");
+  box.innerHTML = `
+    <div class="h-cel-rays" aria-hidden="true"></div>
+    <div class="h-cel-card">
+      <div class="h-cel-symbol" aria-hidden="true">
+        <span class="h-cel-h">h<span class="pm"><sup>+</sup><sub>−</sub></span></span><span class="h-cel-slot"><span class="h-cel-old"></span><span class="h-cel-new"></span></span>
+      </div>
+      <p class="h-cel-text">Level up!</p>
+    </div>`;
+  box.setAttribute("aria-label", `h± index ${before} → ${after}`);
+  box.querySelector(".h-cel-old").textContent = String(before);
+  box.querySelector(".h-cel-new").textContent = String(after);
+  for (let i = 0; i < 14; i++) {
+    const spark = document.createElement("span");
+    spark.className = "h-cel-spark";
+    spark.style.setProperty("--a", `${(360 / 14) * i}deg`);
+    spark.style.setProperty("--d", `${90 + (i % 3) * 30}px`);
+    spark.style.animationDelay = `${1.3 + (i % 4) * 0.05}s`;
+    box.append(spark);
+  }
+  const close = () => box.remove();
+  box.addEventListener("click", close);
+  setTimeout(close, 4000);
+  document.body.append(box);
+  const stat = $("my-hindex");
+  if (stat) {
+    stat.classList.remove("h-bump");
+    void stat.offsetWidth;            // restart the animation
+    stat.classList.add("h-bump");
+  }
 }
 
 // The opponent's h± index (updated with this game's result once it is over).
