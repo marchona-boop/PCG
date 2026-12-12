@@ -58,10 +58,11 @@
 import { cards, typeInfo, collection, openCardInspection } from "./script.js";
 // (namespace import: still loads if the browser has an older script.js cached)
 import * as mainScript from "./script.js";
-import { deckForGame, renderPlayDeckLine, renderDeckBuilder } from "./deck.js?v=2026-12-11eb";
-import { specialFor } from "./special_cards/index.js?v=2026-12-11eb";
+import { deckForGame, renderPlayDeckLine, renderDeckBuilder } from "./deck.js?v=2026-12-12b";
+import { renderExchange } from "./exchange.js?v=2026-12-12";
+import { specialFor } from "./special_cards/index.js?v=2026-12-12b";
 
-const GAME_VERSION = "2026-12-11e";
+const GAME_VERSION = "2026-12-12";
 
 // ---- Tunable settings -------------------------------------------------------
 const HAND_SIZE = 5;          // cards in hand at the start
@@ -2666,13 +2667,15 @@ document.addEventListener("keydown", event => {
 });
 
 // View tabs (Boosters & collection / Play)
-const views = ["booster-view", "collection-view", "deck-view", "play-view"];
-const viewHashes = { "booster-view": "#", "collection-view": "#collection", "deck-view": "#deck", "play-view": "#play" };
+const views = ["booster-view", "collection-view", "deck-view", "play-view", "exchange-view"];
+const viewHashes = { "booster-view": "#", "collection-view": "#collection", "deck-view": "#deck", "play-view": "#play",
+  "exchange-view": "#exchange" };
 function showView(id) {
   if (!views.includes(id)) id = "booster-view";
-  document.body.classList.toggle("playing", id === "play-view" || id === "deck-view");
+  document.body.classList.toggle("playing", id === "play-view" || id === "deck-view" || id === "exchange-view");
   if (id === "deck-view") renderDeckBuilder();
   if (id === "play-view") renderPlayDeckLine();
+  if (id === "exchange-view") renderExchange();
   for (const v of views) $(v).hidden = v !== id;
   document.querySelectorAll(".view-tabs .tab").forEach(tab => {
     tab.setAttribute("aria-pressed", String(tab.dataset.view === id));
@@ -2685,7 +2688,8 @@ document.querySelectorAll(".view-tabs .tab").forEach(tab => {
   });
 });
 const viewFromHash = () =>
-  showView({ "#play": "play-view", "#deck": "deck-view", "#collection": "collection-view" }[location.hash] || "booster-view");
+  showView({ "#play": "play-view", "#deck": "deck-view", "#collection": "collection-view",
+    "#exchange": "exchange-view" }[location.hash] || "booster-view");
 window.addEventListener("hashchange", viewFromHash);
 viewFromHash();
 

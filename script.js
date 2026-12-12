@@ -92,6 +92,27 @@ function loadCollection() {
 
 export let collection = loadCollection();
 
+// Card exchange (exchange.js): give the cards of `give` and receive those of
+// `get` ({ cardId: copies }). Returns false (and changes nothing) if you don't
+// own the cards to give anymore.
+export function exchangeCards(give, get) {
+  for (const [id, n] of Object.entries(give)) {
+    if ((collection[id] || 0) < n) return false;
+  }
+  for (const id of Object.keys(get)) {
+    if (!cards.some(c => String(c.id) === String(id))) return false;
+  }
+  const before = { ...collection };
+  for (const [id, n] of Object.entries(give)) {
+    collection[id] -= n;
+    if (collection[id] <= 0) delete collection[id];
+  }
+  for (const [id, n] of Object.entries(get)) collection[id] = (collection[id] || 0) + n;
+  if (!saveCollection()) { collection = before; return false; }
+  renderCollection();
+  return true;
+}
+
 function saveCollection() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(collection));

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Physics' Card Game — Card Collection</title>
 
-<link rel="stylesheet" href="style.css?v=2026-12-11eb">
+<link rel="stylesheet" href="style.css?v=2026-12-12b">
 
 </head>
 <body>
@@ -19,6 +19,7 @@
   <button type="button" class="tab" data-view="collection-view" aria-pressed="false">Collection</button>
   <button type="button" class="tab" data-view="deck-view" aria-pressed="false">Deck</button>
   <button type="button" class="tab" data-view="play-view" aria-pressed="false">Play</button>
+  <button type="button" class="tab" data-view="exchange-view" aria-pressed="false">Exchange</button>
 </nav>
 
 <main>
@@ -92,6 +93,48 @@
     <p class="deck-help">Use <strong>+</strong> / <strong>−</strong> to choose how many copies of each card go
       into your deck (up to the number you own). Click a picture to inspect the card.</p>
     <div id="deck-cards"></div>
+  </section>
+
+  <section id="exchange-view" aria-labelledby="exchange-title" hidden>
+    <h2 id="exchange-title" class="visually-hidden">Exchange cards</h2>
+    <div class="ex-connect">
+      <p class="ex-intro">Exchange cards with another player: one creates an exchange and sends the code,
+        the other joins with it. Each picks the cards they offer, and the swap happens when both accept.</p>
+      <div class="versus-row">
+        <button id="ex-host" type="button" class="secondary">Create an exchange</button>
+        <span class="versus-or">or join with a code</span>
+        <input id="ex-code" type="text" maxlength="40" placeholder="code" aria-label="Exchange code">
+        <button id="ex-join" type="button" class="secondary">Join</button>
+        <button id="ex-leave" type="button" class="secondary" hidden>Leave</button>
+      </div>
+      <div id="ex-invite" class="versus-row invite" hidden>
+        <span>Send this link to the other player (code <strong id="ex-invite-code"></strong>):</span>
+        <input id="ex-invite-link" type="text" readonly aria-label="Exchange link">
+        <button id="ex-copy" type="button" class="secondary">Copy link</button>
+      </div>
+      <p id="ex-net" class="ex-net" role="status" aria-live="polite"></p>
+    </div>
+    <div id="ex-done" class="ex-done" hidden></div>
+    <div id="ex-table" hidden>
+      <div class="ex-offers">
+        <section class="ex-side">
+          <h3>You give</h3>
+          <div id="ex-mine" class="ex-grid"></div>
+        </section>
+        <div class="ex-swap" aria-hidden="true">⇄</div>
+        <section class="ex-side">
+          <h3 id="ex-their-title">They give</h3>
+          <div id="ex-theirs" class="ex-grid"></div>
+        </section>
+      </div>
+      <div class="ex-actions">
+        <div id="ex-state" class="ex-state"></div>
+        <button id="ex-accept" type="button">Accept the exchange</button>
+      </div>
+      <h3 class="ex-pick-title">Your collection</h3>
+      <input id="ex-filter" type="search" placeholder="Search a card, type or rarity" aria-label="Search your collection">
+      <div id="ex-collection" class="ex-grid"></div>
+    </div>
   </section>
 
   <section id="play-view" aria-labelledby="play-title" hidden>
@@ -262,7 +305,7 @@
 
 <!-- game.js is the only entry point: it imports deck.js and script.js, so each
      module is loaded exactly once even right after an update of the site. -->
-<script type="module" src="game.js?v=2026-12-11eb"></script>
+<script type="module" src="game.js?v=2026-12-12b"></script>
 
 </body>
 </html>
